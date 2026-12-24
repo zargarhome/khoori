@@ -19,6 +19,21 @@ on:
         required: false
         type: boolean
         default: true
+      store_password:
+        description: 'Keystore password (min 6 chars; optional if STORE_PASSWORD secret is set)'
+        required: false
+        type: string
+        default: ''
+      key_password:
+        description: 'Upload key password (optional; defaults to store_password or KEY_PASSWORD secret)'
+        required: false
+        type: string
+        default: ''
+      generate_keystore:
+        description: 'Generate a new my-upload-key.jks if ANDROID_KEYSTORE_BASE64 secret is missing'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -75,33 +90,85 @@ jobs:
         if: env.RUN_TESTS == 'true'
         run: $GRADLE_CMD :app:testDebugUnitTest --no-daemon
 
-      - name: Validate release signing secrets
-        if: env.BUILD_TYPE == 'release'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing signing secrets. Add ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Repository Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
-      - name: Decode release keystore
-        if: env.BUILD_TYPE == 'release'
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/my-upload-key.jks"
-
-      - name: Build signed Release APK & AAB
+      - name: Prepare signing & build signed Release APK & AAB
+        id: signing
         if: env.BUILD_TYPE == 'release'
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          INPUT_STORE_PASS: ${{ github.event.inputs.store_password }}
+          INPUT_KEY_PASS: ${{ github.event.inputs.key_password }}
+          GENERATE_KEYSTORE: ${{ github.event.inputs.generate_keystore }}
         run: |
-          $GRADLE_CMD :app:assembleRelease :app:bundleRelease --no-daemon
+          if [ -n "$SECRET_STORE_PASS" ]; then
+            FINAL_STORE_PASS="$SECRET_STORE_PASS"
+          else
+            FINAL_STORE_PASS="$INPUT_STORE_PASS"
+          fi
+
+          if [ -n "$SECRET_KEY_PASS" ]; then
+            FINAL_KEY_PASS="$SECRET_KEY_PASS"
+          elif [ -n "$INPUT_KEY_PASS" ]; then
+            FINAL_KEY_PASS="$INPUT_KEY_PASS"
+          else
+            FINAL_KEY_PASS="$FINAL_STORE_PASS"
+          fi
+
+          if [ -n "$FINAL_STORE_PASS" ]; then
+            printf '::add-mask::%s\n' "$FINAL_STORE_PASS"
+          fi
+          if [ -n "$FINAL_KEY_PASS" ]; then
+            printf '::add-mask::%s\n' "$FINAL_KEY_PASS"
+          fi
+
+          if [ -n "$SECRET_KEYSTORE_B64" ]; then
+            if [ -z "$FINAL_STORE_PASS" ] || [ -z "$FINAL_KEY_PASS" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is set, but STORE_PASSWORD / KEY_PASSWORD is missing."
+              exit 1
+            fi
+            printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GENERATE_KEYSTORE" = "true" ] || [ -n "$INPUT_STORE_PASS" ]; then
+            if [ "${#FINAL_STORE_PASS}" -lt 6 ]; then
+              echo "::error::Keystore password must be at least 6 characters long."
+              exit 1
+            fi
+            if [ "$FINAL_KEY_PASS" != "$FINAL_STORE_PASS" ]; then
+              echo "::notice::PKCS12 keystores require the key password to match the store password; using store_password for both."
+              FINAL_KEY_PASS="$FINAL_STORE_PASS"
+            fi
+            echo "::warning::Generating a NEW upload keystore (my-upload-key.jks). Download the 'generated-upload-keystore-SAVE-SAFELY' artifact and back it up! Future app updates require the exact same keystore."
+            rm -f "$KEYSTORE_PATH"
+            STORE_PASSWORD="$FINAL_STORE_PASS" keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias upload \
+              -dname "CN=Khori Learn, OU=Mobile, O=KhoriLearn, L=Khur, ST=Isfahan, C=IR" \
+              -storepass:env STORE_PASSWORD \
+              -keypass:env STORE_PASSWORD
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Missing signing credentials. Either enter 'store_password' in Run workflow to generate a new keystore, add ANDROID_KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets, or run build_type=debug."
+            exit 1
+          fi
+
+          export STORE_PASSWORD="$FINAL_STORE_PASS"
+          export KEY_PASSWORD="$FINAL_KEY_PASS"
+          "$GRADLE_CMD" :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Upload newly generated keystore (save safely!)
+        if: env.BUILD_TYPE == 'release' && steps.signing.outputs.generated == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-upload-keystore-SAVE-SAFELY
+          path: ${{ runner.temp }}/my-upload-key.jks
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Build Debug APK
         if: env.BUILD_TYPE == 'debug'
