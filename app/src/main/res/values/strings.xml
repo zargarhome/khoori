@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">خوری‌آموز</string>
+    <string name="app_subtitle">Khori Learn — بر پایه واژه‌نامه خوری بهرام فره‌وشی</string>
+    <string name="nav_home">خانه</string>
+    <string name="nav_lexicon">فرهنگ لغت</string>
+    <string name="nav_practice">تمرین</string>
+    <string name="nav_stories">داستان‌ها</string>
+    <string name="nav_grammar">گرامر</string>
+    <string name="notification_channel_name">یادآور تمرین روزانه خوری‌آموز</string>
+    <string name="notification_channel_desc">یادآوری روزانه برای مرور فلش‌کارت‌ها و آزمون گویش خوری</string>
+    <string name="notification_title">وقت یادگیری گویش خوری است!</string>
+    <string name="notification_body">آزمون روزانه و فلش‌کارت‌های امروز آماده مرور هستند. تمرین را ادامه دهید!</string>
+</resources>

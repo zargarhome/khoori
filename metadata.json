@@ -1,0 +1,6 @@
+{
+  "name": "خوری‌آموز",
+  "description": "خوری‌آموز (Khori Learn)؛ مرجع آفلاین آموزش گویش خوری بر اساس واژه‌نامه بهرام فره‌وشی با فرهنگ لغت هوشمند، ضبط و مقایسه صدا، داستان‌های تعاملی، گرامر، فلش‌کارت، آزمون روزانه، پنل مدیریت و همگام‌سازی هاست اشتراکی cPanel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

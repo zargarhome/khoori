@@ -1,0 +1,885 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.AudioPlaybackState
+import com.example.audio.PronunciationPlayer
+import com.example.audio.RecordingState
+import com.example.audio.SequenceItem
+import com.example.audio.VoiceRecorder
+import com.example.data.db.KhuriDatabase
+import com.example.data.model.CustomGrammarLessonEntity
+import com.example.data.model.QuizAttemptEntity
+import com.example.data.model.RetentionStats
+import com.example.data.model.StoryComprehensionQuestionEntity
+import com.example.data.model.StoryEntity
+import com.example.data.model.StudyLogEntity
+import com.example.data.model.SyncStatus
+import com.example.data.model.VocabWordEntity
+import com.example.data.model.VoiceTakeEntity
+import com.example.data.model.WordCategory
+import com.example.data.prefs.UserPreferences
+import com.example.data.prefs.UserSettings
+import com.example.data.repository.KhuriRepository
+import com.example.data.repository.ReviewQuality
+import com.example.data.seed.SeedGrammar
+import com.example.notifications.DailyReminderScheduler
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+enum class QuizMode(val id: String, val labelFa: String, val subtitleFa: String) {
+    KHURI_TO_FA("khuri_to_fa", "خوری به فارسی", "معنی فارسی واژه خوری را بیابید"),
+    FA_TO_KHURI("fa_to_khuri", "فارسی به خوری", "معادل گویش خوری را انتخاب کنید"),
+    LISTENING("listening", "شنیداری و تلفظ", "تلفظ را بشنوید و معنی را تشخیص دهید"),
+    FILL_BLANK("fill_blank", "جای خالی در جمله", "واژه مناسب را در جمله خوری بگذارید"),
+    GRAMMAR("grammar", "قواعد و گرامر", "نکات دستوری واژه‌نامه خوری را بیازمایید"),
+    STORY_USAGE("story_usage", "کاربرد در داستان", "واژگان مرتبط با داستان‌های خوری را بشناسید"),
+}
+
+data class QuizQuestion(
+    val promptMain: String,
+    val promptSub: String = "",
+    val targetWord: VocabWordEntity? = null,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanationFa: String,
+    val mode: QuizMode,
+)
+
+data class QuizSessionState(
+    val isActive: Boolean = false,
+    val isFinished: Boolean = false,
+    val mode: QuizMode = QuizMode.KHURI_TO_FA,
+    val questions: List<QuizQuestion> = emptyList(),
+    val currentIndex: Int = 0,
+    val selectedOptionIndex: Int? = null,
+    val correctCount: Int = 0,
+    val startedAtMs: Long = 0L,
+) {
+    val currentQuestion: QuizQuestion?
+        get() = questions.getOrNull(currentIndex)
+}
+
+class KhuriViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = KhuriDatabase.getInstance(application)
+    private val repository = KhuriRepository(application, database.khuriDao())
+    private val prefs = UserPreferences(application)
+
+    val audioPlayer = PronunciationPlayer(application)
+    val voiceRecorder = VoiceRecorder(application)
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _selectedCategory = MutableStateFlow(WordCategory.ALL)
+    val selectedCategory: StateFlow<WordCategory> = _selectedCategory.asStateFlow()
+
+    private val _onlyFavorites = MutableStateFlow(false)
+    val onlyFavorites: StateFlow<Boolean> = _onlyFavorites.asStateFlow()
+
+    private val _onlyRecorded = MutableStateFlow(false)
+    val onlyRecorded: StateFlow<Boolean> = _onlyRecorded.asStateFlow()
+
+    private val _onlyDifficult = MutableStateFlow(false)
+    val onlyDifficult: StateFlow<Boolean> = _onlyDifficult.asStateFlow()
+
+    private val _onlyPending = MutableStateFlow(false)
+    val onlyPending: StateFlow<Boolean> = _onlyPending.asStateFlow()
+
+    private val _quizSession = MutableStateFlow(QuizSessionState())
+    val quizSession: StateFlow<QuizSessionState> = _quizSession.asStateFlow()
+
+    private val _flashcardIndex = MutableStateFlow(0)
+    val flashcardIndex: StateFlow<Int> = _flashcardIndex.asStateFlow()
+
+    private val _flashcardCategory = MutableStateFlow(WordCategory.ALL)
+    val flashcardCategory: StateFlow<WordCategory> = _flashcardCategory.asStateFlow()
+
+    private val _shuffleSeed = MutableStateFlow(0)
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 6)
+    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    val allWords: StateFlow<List<VocabWordEntity>> = repository.allWords
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allStories: StateFlow<List<StoryEntity>> = repository.allStories
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allStoryQuestions: StateFlow<List<StoryComprehensionQuestionEntity>> = repository.allStoryQuestions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allVoiceTakes: StateFlow<List<VoiceTakeEntity>> = repository.allVoiceTakes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val customGrammarLessons: StateFlow<List<CustomGrammarLessonEntity>> = repository.customGrammarLessons
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val quizHistory: StateFlow<List<QuizAttemptEntity>> = repository.quizHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val studyLogs: StateFlow<List<StudyLogEntity>> = repository.studyLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val settings: StateFlow<UserSettings> = prefs.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSettings())
+
+    val playbackState: StateFlow<AudioPlaybackState> = audioPlayer.state
+    val recordingState: StateFlow<RecordingState> = voiceRecorder.state
+
+    val syncStatus: StateFlow<SyncStatus> = combine(settings, allWords) { s, words ->
+        val pending = words.count { it.syncDirty }
+        repository.cpanelClient.buildStatus(
+            baseUrl = s.cpanelBaseUrl,
+            email = s.cpanelEmail,
+            apiToken = s.cpanelApiToken,
+            pendingChanges = pending,
+            lastBackupAt = s.lastBackupTimestamp,
+            lastCloudSyncAt = s.lastCloudSyncTimestamp,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SyncStatus())
+
+    val filteredWords: StateFlow<List<VocabWordEntity>> = combine(
+        allWords,
+        _searchQuery,
+        _selectedCategory,
+        _onlyFavorites,
+        _onlyRecorded,
+        _onlyDifficult,
+        _onlyPending,
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val words = arr[0] as List<VocabWordEntity>
+        val query = (arr[1] as String).trim().lowercase()
+        val cat = arr[2] as WordCategory
+        val favOnly = arr[3] as Boolean
+        val recOnly = arr[4] as Boolean
+        val diffOnly = arr[5] as Boolean
+        val pendingOnly = arr[6] as Boolean
+
+        words.filter { w ->
+            val matchCat = cat == WordCategory.ALL || w.categoryId == cat.id
+            val matchFav = !favOnly || w.isFavorite
+            val matchRec = !recOnly || !w.userAudioPath.isNullOrBlank() || !w.referenceAudioPath.isNullOrBlank()
+            val matchDiff = !diffOnly || w.isDifficult
+            val matchPending = !pendingOnly || w.isPendingApproval
+            val matchQuery = query.isEmpty() ||
+                w.khuriScript.lowercase().contains(query) ||
+                w.khuriLatin.lowercase().contains(query) ||
+                w.persianMeaning.lowercase().contains(query) ||
+                w.partOfSpeech.lowercase().contains(query) ||
+                w.notes.lowercase().contains(query) ||
+                w.exampleKhuri.lowercase().contains(query) ||
+                w.examplePersian.lowercase().contains(query)
+            matchCat && matchFav && matchRec && matchDiff && matchPending && matchQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val flashcardDeck: StateFlow<List<VocabWordEntity>> = combine(
+        allWords,
+        _flashcardCategory,
+        _shuffleSeed,
+    ) { words, category, seed ->
+        val pool = if (category == WordCategory.ALL) words else words.filter { it.categoryId == category.id }
+        if (seed > 0) {
+            pool.shuffled(java.util.Random(seed.toLong()))
+        } else {
+            val now = System.currentTimeMillis()
+            pool.sortedWith(
+                compareBy<VocabWordEntity> {
+                    when {
+                        it.isDifficult -> 0
+                        it.nextReviewAt in 1..now -> 1
+                        it.reviewCount == 0 -> 2
+                        else -> 3
+                    }
+                }.thenBy { it.masteryLevel }.thenBy { it.nextReviewAt }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val weakWords: StateFlow<List<VocabWordEntity>> = allWords
+        .combine(settings) { words, _ ->
+            words.filter { it.isDifficult || (it.reviewCount > 0 && it.retentionPercent < 70) }
+                .sortedBy { it.retentionPercent }
+                .take(15)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val dailyWord: StateFlow<VocabWordEntity?> = allWords
+        .combine(settings) { words, _ ->
+            if (words.isEmpty()) null
+            else {
+                val dayIndex = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+                words[dayIndex % words.size]
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val retentionStats: StateFlow<RetentionStats> = combine(
+        allWords,
+        quizHistory,
+        studyLogs,
+        allVoiceTakes,
+    ) { words, quizzes, logs, takes ->
+        val now = System.currentTimeMillis()
+        val total = words.size
+        val mastered = words.count { it.masteryLevel >= 3 }
+        val learning = words.count { it.masteryLevel in 1..2 }
+        val newCount = words.count { it.reviewCount == 0 }
+        val dueToday = words.count { it.reviewCount == 0 || it.nextReviewAt <= now }
+        val difficultCount = words.count { it.isDifficult }
+        val pendingApprovalCount = words.count { it.isPendingApproval } + takes.count { it.isPendingApproval }
+        val totalReviews = words.sumOf { it.reviewCount }
+        val totalCorrect = words.sumOf { it.correctCount }
+        val overallRetention = if (totalReviews == 0) 0 else ((totalCorrect.toFloat() / totalReviews.toFloat()) * 100f).toInt()
+        val forgettingRate = if (totalReviews == 0) 0 else (100 - overallRetention).coerceIn(0, 100)
+        val recordedCount = words.count { !it.userAudioPath.isNullOrBlank() || !it.referenceAudioPath.isNullOrBlank() }
+        val favoriteCount = words.count { it.isFavorite }
+        val pendingSync = words.count { it.syncDirty }
+        val studyMins = (logs.sumOf { it.studySeconds } / 60).coerceAtLeast(if (logs.isNotEmpty()) 1 else 0)
+
+        val catMastery = WordCategory.entries
+            .filter { it != WordCategory.ALL }
+            .associate { cat ->
+                val catWords = words.filter { it.categoryId == cat.id }
+                val score = if (catWords.isEmpty()) 0f else {
+                    catWords.map { it.masteryLevel / 3f }.average().toFloat().coerceIn(0f, 1f)
+                }
+                cat.id to score
+            }
+
+        RetentionStats(
+            totalWords = total,
+            masteredCount = mastered,
+            learningCount = learning,
+            newCount = newCount,
+            dueTodayCount = dueToday,
+            difficultCount = difficultCount,
+            pendingApprovalCount = pendingApprovalCount,
+            overallRetentionPercent = overallRetention,
+            forgettingRatePercent = forgettingRate,
+            totalReviews = totalReviews,
+            totalQuizzes = quizzes.size,
+            totalStudyMinutes = studyMins,
+            recordedWordsCount = recordedCount,
+            favoriteCount = favoriteCount,
+            pendingSyncCount = pendingSync,
+            categoryMastery = catMastery,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RetentionStats())
+
+    init {
+        viewModelScope.launch {
+            repository.ensureSeeded()
+            // Auto-sync on launch if user configured cPanel hosting
+            val s = prefs.settings.first()
+            if (s.autoSyncOnLaunch && s.cpanelBaseUrl.isNotBlank() && s.cpanelApiToken.isNotBlank()) {
+                if (allWords.value.any { it.syncDirty }) {
+                    repository.pushToCpanel(s.cpanelBaseUrl, s.cpanelApiToken).onSuccess {
+                        prefs.setLastCloudSyncTimestamp(System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+    }
+
+    // Filters
+    fun setSearchQuery(query: String) { _searchQuery.value = query }
+    fun selectCategory(category: WordCategory) { _selectedCategory.value = category }
+    fun toggleFavoritesFilter() { _onlyFavorites.value = !_onlyFavorites.value }
+    fun toggleRecordedFilter() { _onlyRecorded.value = !_onlyRecorded.value }
+    fun toggleDifficultFilter() { _onlyDifficult.value = !_onlyDifficult.value }
+    fun togglePendingFilter() { _onlyPending.value = !_onlyPending.value }
+
+    // Word CRUD & Admin
+    fun saveWord(word: VocabWordEntity, markPending: Boolean = false, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val id = repository.saveWord(word, markPendingIfUser = markPending)
+            _snackbarMessages.tryEmit(
+                when {
+                    markPending -> "پیشنهاد شما ثبت شد و در صف تأیید پنل مدیریت قرار گرفت."
+                    word.id == 0L -> "واژه جدید ذخیره شد."
+                    else -> "تغییرات واژه ثبت شد."
+                }
+            )
+            onSaved(id)
+        }
+    }
+
+    fun deleteWord(word: VocabWordEntity) {
+        viewModelScope.launch {
+            repository.deleteWord(word)
+            _snackbarMessages.tryEmit("واژه «${word.khuriScript}» حذف شد.")
+        }
+    }
+
+    fun toggleFavorite(word: VocabWordEntity) {
+        viewModelScope.launch { repository.toggleFavorite(word) }
+    }
+
+    fun toggleDifficult(word: VocabWordEntity) {
+        viewModelScope.launch {
+            repository.toggleDifficult(word)
+            _snackbarMessages.tryEmit(if (!word.isDifficult) "به فهرست واژگان دشوار افزوده شد." else "از فهرست دشوار خارج شد.")
+        }
+    }
+
+    fun approveWord(wordId: Long) {
+        viewModelScope.launch {
+            repository.approveWord(wordId)
+            _snackbarMessages.tryEmit("واژه تأیید و در فرهنگ لغت منتشر شد.")
+        }
+    }
+
+    fun attachWordImage(wordId: Long, uri: Uri) {
+        viewModelScope.launch {
+            repository.attachWordImageFromUri(wordId, uri)
+                .onSuccess { _snackbarMessages.tryEmit("تصویر واژه ذخیره شد.") }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در افزودن تصویر.") }
+        }
+    }
+
+    fun removeWordImage(wordId: Long) {
+        viewModelScope.launch {
+            repository.removeWordImage(wordId)
+            _snackbarMessages.tryEmit("تصویر واژه حذف شد.")
+        }
+    }
+
+    // Stories & Custom Grammar
+    fun saveStory(story: StoryEntity) {
+        viewModelScope.launch {
+            repository.saveStory(story)
+            _snackbarMessages.tryEmit("داستان «${story.titleFa}» ذخیره شد.")
+        }
+    }
+
+    fun deleteStory(story: StoryEntity) {
+        viewModelScope.launch {
+            repository.deleteStory(story)
+            _snackbarMessages.tryEmit("داستان حذف شد.")
+        }
+    }
+
+    fun startRecordingForStory(storyId: String) {
+        audioPlayer.stopPlayback()
+        voiceRecorder.startRecording(storyId.hashCode().toLong())
+    }
+
+    fun stopRecordingForStory(storyId: String) {
+        val savedPath = voiceRecorder.stopRecording()
+        if (savedPath != null) {
+            viewModelScope.launch {
+                repository.attachStoryAudio(storyId, savedPath)
+                _snackbarMessages.tryEmit("صدای خوانش داستان شما ذخیره شد.")
+            }
+        }
+    }
+
+    fun playStoryRecording(story: StoryEntity) {
+        val path = story.userAudioPath ?: return
+        audioPlayer.playRecording("story_rec_${story.id}", path)
+    }
+
+    fun saveCustomGrammarLesson(lesson: CustomGrammarLessonEntity) {
+        viewModelScope.launch {
+            repository.saveCustomGrammarLesson(lesson)
+            _snackbarMessages.tryEmit("درس جدید گرامر ذخیره شد.")
+        }
+    }
+
+    fun deleteCustomGrammarLesson(lesson: CustomGrammarLessonEntity) {
+        viewModelScope.launch {
+            repository.deleteCustomGrammarLesson(lesson)
+            _snackbarMessages.tryEmit("درس حذف شد.")
+        }
+    }
+
+    // Audio Studio & Voice Takes
+    fun setPlaybackSpeed(speed: Float) { audioPlayer.setPlaybackSpeed(speed) }
+    fun toggleLooping() { audioPlayer.toggleLooping() }
+
+    fun playWordReference(word: VocabWordEntity, slow: Boolean = false) {
+        val refPath = word.referenceAudioPath
+        if (!refPath.isNullOrBlank()) {
+            audioPlayer.playRecording("ref_${word.id}", refPath)
+        } else {
+            audioPlayer.speakReference(
+                key = "tts_${word.id}_${if (slow) "slow" else "norm"}",
+                khuriScript = word.khuriScript,
+                khuriLatin = word.khuriLatin,
+                slow = slow,
+            )
+        }
+    }
+
+    fun playCustomKey(key: String, persianText: String, latinText: String) {
+        audioPlayer.speakReference(key, persianText, latinText, slow = false)
+    }
+
+    fun playUserRecording(word: VocabWordEntity) {
+        val path = word.userAudioPath ?: return
+        audioPlayer.playRecording("rec_${word.id}", path)
+    }
+
+    fun playVoiceTake(take: VoiceTakeEntity) {
+        audioPlayer.playRecording("take_${take.id}", take.filePath)
+    }
+
+    fun compareReferenceAndUser(word: VocabWordEntity, userTakePath: String? = word.userAudioPath) {
+        val userPath = userTakePath ?: run {
+            _snackbarMessages.tryEmit("ابتدا یک تلفظ ضبط یا وارد کنید.")
+            return
+        }
+        val first: SequenceItem = if (!word.referenceAudioPath.isNullOrBlank()) {
+            SequenceItem.Recording("cmp_ref_${word.id}", word.referenceAudioPath, "پخش تلفظ مرجع گویشور")
+        } else {
+            SequenceItem.Tts("cmp_tts_${word.id}", word.khuriScript, word.khuriLatin, "پخش نمونه ماشینی (موقت)")
+        }
+        val second = SequenceItem.Recording("cmp_usr_${word.id}", userPath, "پخش تلفظ شما")
+        audioPlayer.playSequence(listOf(first, second))
+    }
+
+    fun stopAudio() { audioPlayer.stopPlayback() }
+
+    fun startRecordingForWord(wordId: Long) {
+        audioPlayer.stopPlayback()
+        voiceRecorder.startRecording(wordId)
+    }
+
+    fun stopRecordingAndSave(
+        wordId: Long,
+        label: String = "ضبط کاربر",
+        asReference: Boolean = false,
+    ) {
+        val savedPath = voiceRecorder.stopRecording()
+        if (savedPath != null) {
+            viewModelScope.launch {
+                repository.attachAudioRecording(
+                    wordId = wordId,
+                    audioPath = savedPath,
+                    label = label,
+                    asReference = asReference,
+                    pendingApproval = asReference,
+                )
+                _snackbarMessages.tryEmit(
+                    if (asReference) "تلفظ مرجع در صف بررسی مدیر قرار گرفت."
+                    else "تلفظ شما ذخیره شد و آماده مقایسه پشت‌سرهم است."
+                )
+            }
+        }
+    }
+
+    fun setVoiceTakeAsReference(take: VoiceTakeEntity) {
+        viewModelScope.launch {
+            repository.setVoiceTakeAsReference(take)
+            _snackbarMessages.tryEmit("این فایل به‌عنوان تلفظ مرجع واژه انتخاب شد.")
+        }
+    }
+
+    fun approveVoiceTake(take: VoiceTakeEntity) {
+        viewModelScope.launch {
+            repository.approveVoiceTake(take)
+            _snackbarMessages.tryEmit("فایل صوتی تأیید شد.")
+        }
+    }
+
+    fun deleteVoiceTake(take: VoiceTakeEntity) {
+        viewModelScope.launch {
+            repository.deleteVoiceTake(take)
+            _snackbarMessages.tryEmit("فایل صوتی حذف شد.")
+        }
+    }
+
+    fun deleteUserRecording(wordId: Long) {
+        viewModelScope.launch {
+            repository.attachAudioRecording(wordId, null)
+            _snackbarMessages.tryEmit("فایل صوتی شما حذف شد.")
+        }
+    }
+
+    fun importAudioFile(wordId: Long, uri: Uri, label: String = "فایل صوتی", asReference: Boolean = false) {
+        viewModelScope.launch {
+            repository.importAudioFromUri(wordId, uri, label, asReference)
+                .onSuccess { _snackbarMessages.tryEmit("فایل صوتی (MP3/WAV/M4A) اضافه شد.") }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در افزودن فایل صوتی.") }
+        }
+    }
+
+    // Flashcards
+    fun setFlashcardCategory(category: WordCategory) {
+        _flashcardCategory.value = category
+        _flashcardIndex.value = 0
+    }
+
+    fun shuffleFlashcards() {
+        _shuffleSeed.value = (System.currentTimeMillis() and 0xFFFF).toInt().coerceAtLeast(1)
+        _flashcardIndex.value = 0
+        _snackbarMessages.tryEmit("کارت‌ها به‌صورت تصادفی چیده شدند.")
+    }
+
+    fun rateFlashcard(word: VocabWordEntity, quality: ReviewQuality) {
+        viewModelScope.launch {
+            repository.recordWordReview(word, quality)
+            prefs.recordDailyPractice()
+            val deckSize = flashcardDeck.value.size
+            if (deckSize > 0) {
+                _flashcardIndex.value = (_flashcardIndex.value + 1) % deckSize
+            }
+        }
+    }
+
+    fun moveFlashcard(delta: Int) {
+        val size = flashcardDeck.value.size
+        if (size == 0) return
+        _flashcardIndex.value = (_flashcardIndex.value + delta + size) % size
+    }
+
+    // Quiz (6 modes)
+    fun startQuiz(mode: QuizMode, questionCount: Int = 8) {
+        val words = allWords.value
+        val questions: List<QuizQuestion> = when (mode) {
+            QuizMode.GRAMMAR -> {
+                SeedGrammar.grammarSections.filter { it.quizQuestion.isNotBlank() && it.quizOptions.size >= 2 }.shuffled()
+                    .map { sec ->
+                        QuizQuestion(
+                            promptMain = sec.quizQuestion,
+                            promptSub = "مبحث: ${sec.titleFa} (${sec.pdfPages})",
+                            options = sec.quizOptions,
+                            correctIndex = sec.quizCorrectIndex,
+                            explanationFa = sec.quizExplanation,
+                            mode = mode,
+                        )
+                    }
+            }
+            QuizMode.FILL_BLANK -> {
+                val withExamples = words.filter { it.exampleKhuri.isNotBlank() && it.exampleKhuri.length > 5 }
+                val pool = if (withExamples.size >= 4) withExamples else words
+                pool.shuffled().take(questionCount.coerceAtMost(pool.size)).map { target ->
+                    val distractors = words.filter { it.id != target.id }.shuffled().take(3)
+                    val choices = (distractors + target).shuffled()
+                    val masked = target.exampleKhuri
+                        .replace(target.khuriLatin, " ____ ", ignoreCase = true)
+                        .let { if (it == target.exampleKhuri) "____  (${target.examplePersian})" else it }
+                    QuizQuestion(
+                        promptMain = masked,
+                        promptSub = target.examplePersian,
+                        targetWord = target,
+                        options = choices.map { it.khuriLatin },
+                        correctIndex = choices.indexOfFirst { it.id == target.id },
+                        explanationFa = "«${target.khuriScript}» (${target.khuriLatin}) به‌معنای «${target.persianMeaning}» است.",
+                        mode = mode,
+                    )
+                }
+            }
+            QuizMode.STORY_USAGE -> {
+                val storyWords = words.filter { !it.storyId.isNullOrBlank() }
+                val pool = if (storyWords.size >= 4) storyWords else words
+                pool.shuffled().take(questionCount.coerceAtMost(pool.size)).map { target ->
+                    val distractors = words.filter { it.id != target.id }.shuffled().take(3)
+                    val choices = (distractors + target).shuffled()
+                    val storyTitle = allStories.value.firstOrNull { it.id == target.storyId }?.titleFa ?: "داستان‌های خوری"
+                    QuizQuestion(
+                        promptMain = target.khuriScript,
+                        promptSub = "از متن: $storyTitle — ${target.khuriLatin}",
+                        targetWord = target,
+                        options = choices.map { it.persianMeaning },
+                        correctIndex = choices.indexOfFirst { it.id == target.id },
+                        explanationFa = "در $storyTitle، «${target.khuriLatin}» یعنی «${target.persianMeaning}».",
+                        mode = mode,
+                    )
+                }
+            }
+            else -> {
+                if (words.size < 4) {
+                    _snackbarMessages.tryEmit("برای شروع آزمون حداقل به ۴ واژه نیاز است.")
+                    return
+                }
+                words.shuffled().take(questionCount.coerceAtMost(words.size)).map { target ->
+                    val distractors = words.filter { it.id != target.id }.shuffled().take(3)
+                    val choices = (distractors + target).shuffled()
+                    val optionTexts = when (mode) {
+                        QuizMode.FA_TO_KHURI -> choices.map { "${it.khuriScript} (${it.khuriLatin})" }
+                        else -> choices.map { it.persianMeaning }
+                    }
+                    val promptMain = when (mode) {
+                        QuizMode.KHURI_TO_FA -> target.khuriScript
+                        QuizMode.FA_TO_KHURI -> target.persianMeaning
+                        QuizMode.LISTENING -> "شنیدن تلفظ"
+                        else -> target.khuriScript
+                    }
+                    QuizQuestion(
+                        promptMain = promptMain,
+                        promptSub = if (mode == QuizMode.KHURI_TO_FA) target.khuriLatin else "",
+                        targetWord = target,
+                        options = optionTexts,
+                        correctIndex = choices.indexOfFirst { it.id == target.id },
+                        explanationFa = "«${target.khuriScript}» (${target.khuriLatin}) = ${target.persianMeaning} (${target.pdfReference})",
+                        mode = mode,
+                    )
+                }
+            }
+        }
+
+        if (questions.isEmpty()) {
+            _snackbarMessages.tryEmit("سؤالی برای این بخش یافت نشد.")
+            return
+        }
+
+        _quizSession.value = QuizSessionState(
+            isActive = true,
+            isFinished = false,
+            mode = mode,
+            questions = questions,
+            currentIndex = 0,
+            selectedOptionIndex = null,
+            correctCount = 0,
+            startedAtMs = System.currentTimeMillis(),
+        )
+        if (mode == QuizMode.LISTENING) {
+            questions.firstOrNull()?.targetWord?.let { playWordReference(it) }
+        }
+    }
+
+    fun answerQuizQuestion(optionIndex: Int) {
+        val state = _quizSession.value
+        if (!state.isActive || state.selectedOptionIndex != null) return
+        val question = state.currentQuestion ?: return
+        val isCorrect = optionIndex == question.correctIndex
+        _quizSession.value = state.copy(
+            selectedOptionIndex = optionIndex,
+            correctCount = state.correctCount + if (isCorrect) 1 else 0,
+        )
+        question.targetWord?.let { word ->
+            viewModelScope.launch {
+                repository.recordWordReview(
+                    word,
+                    if (isCorrect) ReviewQuality.GOOD else ReviewQuality.AGAIN,
+                )
+            }
+        }
+    }
+
+    fun nextQuizQuestion() {
+        val state = _quizSession.value
+        if (!state.isActive) return
+        val nextIndex = state.currentIndex + 1
+        if (nextIndex >= state.questions.size) {
+            val durationSec = (((System.currentTimeMillis() - state.startedAtMs) / 1000L).toInt()).coerceAtLeast(15)
+            _quizSession.value = state.copy(isFinished = true)
+            viewModelScope.launch {
+                repository.saveQuizAttempt(state.mode.id, state.questions.size, state.correctCount, durationSec)
+                prefs.recordDailyPractice()
+            }
+        } else {
+            val nextQuestion = state.questions[nextIndex]
+            _quizSession.value = state.copy(
+                currentIndex = nextIndex,
+                selectedOptionIndex = null,
+            )
+            if (state.mode == QuizMode.LISTENING) {
+                nextQuestion.targetWord?.let { playWordReference(it) }
+            }
+        }
+    }
+
+    fun exitQuiz() {
+        audioPlayer.stopPlayback()
+        _quizSession.value = QuizSessionState()
+    }
+
+    // Settings & Smart Notifications
+    fun updateReminder(
+        enabled: Boolean,
+        hour: Int,
+        minute: Int,
+        dailyCount: Int = settings.value.reminderDailyCount,
+        daysCsv: String = settings.value.reminderDaysCsv,
+    ) {
+        viewModelScope.launch {
+            prefs.setReminder(enabled, hour, minute, dailyCount, daysCsv)
+            if (enabled) {
+                DailyReminderScheduler.scheduleDaily(getApplication(), hour, minute, dailyCount, daysCsv)
+                _snackbarMessages.tryEmit("یادآور هوشمند ($dailyCount بار در روز، ساعت %02d:%02d) فعال شد.".format(hour, minute))
+            } else {
+                DailyReminderScheduler.cancelDaily(getApplication())
+                _snackbarMessages.tryEmit("یادآور روزانه خاموش شد.")
+            }
+        }
+    }
+
+    fun sendTestNotification() {
+        DailyReminderScheduler.showReminderNotification(getApplication(), 0)
+        _snackbarMessages.tryEmit("اعلان آزمایشی ارسال شد.")
+    }
+
+    fun updateDarkThemeMode(mode: Int) {
+        viewModelScope.launch { prefs.setDarkThemeOverride(mode) }
+    }
+
+    fun updateDailyGoal(goal: Int) {
+        viewModelScope.launch { prefs.setDailyGoal(goal) }
+    }
+
+    // cPanel Shared Hosting Sync
+    fun saveCpanelSettings(baseUrl: String, email: String, apiToken: String, autoSync: Boolean) {
+        viewModelScope.launch {
+            prefs.setCpanelConfig(baseUrl, email, apiToken, autoSync)
+            _snackbarMessages.tryEmit("تنظیمات هاست cPanel ذخیره شد.")
+        }
+    }
+
+    fun testCpanelConnection(baseUrl: String) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            repository.testCpanelConnection(baseUrl)
+                .onSuccess { _snackbarMessages.tryEmit(it) }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در اتصال به سرور cPanel.") }
+            _isSyncing.value = false
+        }
+    }
+
+    fun authenticateCpanel(baseUrl: String, email: String, password: String, isRegister: Boolean) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            repository.authenticateCpanel(baseUrl, email, password, isRegister)
+                .onSuccess { res ->
+                    prefs.setCpanelConfig(baseUrl, res.email, res.token, settings.value.autoSyncOnLaunch)
+                    _snackbarMessages.tryEmit(res.message)
+                }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در ورود به هاست.") }
+            _isSyncing.value = false
+        }
+    }
+
+    fun pushCpanelSync() {
+        viewModelScope.launch {
+            val s = settings.value
+            _isSyncing.value = true
+            repository.pushToCpanel(s.cpanelBaseUrl, s.cpanelApiToken)
+                .onSuccess { msg ->
+                    prefs.setLastCloudSyncTimestamp(System.currentTimeMillis())
+                    _snackbarMessages.tryEmit(msg)
+                }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در ارسال به سرور.") }
+            _isSyncing.value = false
+        }
+    }
+
+    fun pullCpanelSync() {
+        viewModelScope.launch {
+            val s = settings.value
+            _isSyncing.value = true
+            repository.pullFromCpanel(s.cpanelBaseUrl, s.cpanelApiToken)
+                .onSuccess { pulled ->
+                    prefs.setLastCloudSyncTimestamp(System.currentTimeMillis())
+                    _snackbarMessages.tryEmit("${pulled.words.size} واژه از هاست cPanel دریافت و همگام شد.")
+                }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در دریافت از سرور.") }
+            _isSyncing.value = false
+        }
+    }
+
+    // Export / Import JSON & CSV
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val json = repository.exportBackupJson()
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("نوشتن فایل JSON ممکن نشد.")
+                prefs.setLastBackupTimestamp(System.currentTimeMillis())
+            }.onSuccess {
+                _snackbarMessages.tryEmit("فایل پشتیبان JSON با موفقیت ذخیره شد.")
+            }.onFailure {
+                _snackbarMessages.tryEmit(it.message ?: "خطا در ذخیره JSON.")
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val json = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("خواندن فایل JSON ممکن نشد.")
+                repository.importBackupJson(json).getOrThrow()
+            }.onSuccess { count ->
+                _snackbarMessages.tryEmit("$count واژه از نسخه پشتیبان بازیابی شد.")
+            }.onFailure {
+                _snackbarMessages.tryEmit(it.message ?: "فایل پشتیبان معتبر نیست.")
+            }
+        }
+    }
+
+    fun exportCsv(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val csv = repository.exportBackupCsv()
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                } ?: error("نوشتن فایل CSV ممکن نشد.")
+            }.onSuccess {
+                _snackbarMessages.tryEmit("فایل CSV (سازگار با اکسل) با موفقیت ذخیره شد.")
+            }.onFailure {
+                _snackbarMessages.tryEmit(it.message ?: "خطا در خروجی CSV.")
+            }
+        }
+    }
+
+    fun importCsv(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val csv = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("خواندن فایل CSV ممکن نشد.")
+                repository.importBackupCsv(csv).getOrThrow()
+            }.onSuccess { count ->
+                _snackbarMessages.tryEmit("$count واژه از CSV در صف تأیید پنل مدیریت افزوده شد.")
+            }.onFailure {
+                _snackbarMessages.tryEmit(it.message ?: "ساختار فایل CSV معتبر نیست.")
+            }
+        }
+    }
+
+    fun resetSeedData() {
+        viewModelScope.launch {
+            repository.resetToBookSeed()
+            _snackbarMessages.tryEmit("واژه‌نامه به داده‌های اصلی کتاب بازیابی شد.")
+        }
+    }
+
+    fun getLinkedWordsForStory(story: StoryEntity): List<VocabWordEntity> {
+        val keywords = story.linkedKeywords.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        return allWords.value.filter { word ->
+            word.storyId == story.id || keywords.any { kw -> word.khuriLatin.lowercase().contains(kw) }
+        }
+    }
+
+    fun notifyMessage(msg: String) {
+        _snackbarMessages.tryEmit(msg)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        audioPlayer.shutdown()
+        voiceRecorder.cancelRecording()
+    }
+}
