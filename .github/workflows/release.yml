@@ -43,15 +43,37 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x gradlew
+      - name: Detect Gradle wrapper
+        id: gradle_mode
+        run: |
+          if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            echo "use_wrapper=true" >> "$GITHUB_OUTPUT"
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+          else
+            WRAPPER_VER=""
+            if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+              WRAPPER_VER="$(sed -n 's/.*gradle-\([0-9][0-9.]*\)-.*\.zip/\1/p' gradle/wrapper/gradle-wrapper.properties | head -n1)"
+            fi
+            echo "use_wrapper=false" >> "$GITHUB_OUTPUT"
+            echo "version=${WRAPPER_VER:-9.3.1}" >> "$GITHUB_OUTPUT"
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "::notice::gradlew not found in repository; using Gradle ${WRAPPER_VER:-9.3.1} via setup-gradle."
+          fi
 
-      - name: Set up Gradle
+      - name: Set up Gradle (with wrapper)
+        if: steps.gradle_mode.outputs.use_wrapper == 'true'
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Gradle (without wrapper)
+        if: steps.gradle_mode.outputs.use_wrapper != 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gradle_mode.outputs.version }}
 
       - name: Run unit tests
         if: env.RUN_TESTS == 'true'
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: $GRADLE_CMD :app:testDebugUnitTest --no-daemon
 
       - name: Validate release signing secrets
         if: env.BUILD_TYPE == 'release'
@@ -79,12 +101,12 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+          $GRADLE_CMD :app:assembleRelease :app:bundleRelease --no-daemon
 
       - name: Build Debug APK
         if: env.BUILD_TYPE == 'debug'
         run: |
-          ./gradlew :app:assembleDebug --no-daemon
+          $GRADLE_CMD :app:assembleDebug --no-daemon
 
       - name: Upload Release APK & AAB artifacts
         if: env.BUILD_TYPE == 'release'
