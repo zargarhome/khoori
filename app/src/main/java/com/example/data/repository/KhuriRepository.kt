@@ -18,7 +18,9 @@ import com.example.data.seed.SeedStories
 import com.example.data.seed.SeedVocabulary
 import com.example.data.sync.BackupJsonSerializer
 import com.example.data.sync.CpanelAuthResult
+import com.example.data.sync.CpanelPingResult
 import com.example.data.sync.CpanelPullResult
+import com.example.data.sync.CpanelStorageStatusResult
 import com.example.data.sync.CpanelSyncClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -319,28 +321,34 @@ class KhuriRepository(
         }
     }
 
-    // cPanel Cloud Sync
-    suspend fun testCpanelConnection(baseUrl: String): Result<String> =
-        cpanelClient.testConnection(baseUrl)
+    // cPanel Cloud Sync (Dual-Mode: MySQL + File JSON)
+    suspend fun testCpanelConnection(baseUrl: String, preferredMode: String = "auto"): Result<CpanelPingResult> =
+        cpanelClient.testConnection(baseUrl, preferredMode)
 
     suspend fun authenticateCpanel(
         baseUrl: String,
         email: String,
         password: String,
         isRegister: Boolean,
-    ): Result<CpanelAuthResult> = cpanelClient.loginOrRegister(baseUrl, email, password, isRegister)
+        preferredMode: String = "auto",
+    ): Result<CpanelAuthResult> = cpanelClient.loginOrRegister(baseUrl, email, password, isRegister, preferredMode)
 
-    suspend fun pushToCpanel(baseUrl: String, apiToken: String): Result<String> = withContext(Dispatchers.IO) {
-        val words = dao.getAllWordsSnapshot()
-        val quizzes = dao.getAllQuizAttemptsSnapshot()
-        val todayLog = dao.getStudyLog(UserPreferences.todayIso())?.let { listOf(it) } ?: emptyList()
-        cpanelClient.pushSync(baseUrl, apiToken, words, quizzes, todayLog).onSuccess {
-            dao.markAllWordsSynced()
+    suspend fun pushToCpanel(baseUrl: String, apiToken: String, preferredMode: String = "auto"): Result<String> =
+        withContext(Dispatchers.IO) {
+            val words = dao.getAllWordsSnapshot()
+            val quizzes = dao.getAllQuizAttemptsSnapshot()
+            val todayLog = dao.getStudyLog(UserPreferences.todayIso())?.let { listOf(it) } ?: emptyList()
+            cpanelClient.pushSync(baseUrl, apiToken, words, quizzes, todayLog, preferredMode).onSuccess {
+                dao.markAllWordsSynced()
+            }
         }
-    }
 
-    suspend fun pullFromCpanel(baseUrl: String, apiToken: String): Result<CpanelPullResult> = withContext(Dispatchers.IO) {
-        cpanelClient.pullSync(baseUrl, apiToken).onSuccess { pulled ->
+    suspend fun pullFromCpanel(
+        baseUrl: String,
+        apiToken: String,
+        preferredMode: String = "auto",
+    ): Result<CpanelPullResult> = withContext(Dispatchers.IO) {
+        cpanelClient.pullSync(baseUrl, apiToken, preferredMode).onSuccess { pulled ->
             if (pulled.words.isNotEmpty()) {
                 val existingByLatin = dao.getAllWordsSnapshot().associateBy { it.khuriLatin.lowercase() }
                 val merged = pulled.words.map { remote ->
@@ -366,6 +374,15 @@ class KhuriRepository(
             pulled.studyLogs.forEach { dao.upsertStudyLog(it) }
         }
     }
+
+    suspend fun fetchCpanelStorageStatus(baseUrl: String, adminKey: String): Result<CpanelStorageStatusResult> =
+        cpanelClient.fetchStorageStatus(baseUrl, adminKey)
+
+    suspend fun setCpanelServerStorageMode(baseUrl: String, adminKey: String, newMode: String): Result<String> =
+        cpanelClient.setServerStorageMode(baseUrl, adminKey, newMode)
+
+    suspend fun migrateCpanelServerStorage(baseUrl: String, adminKey: String, direction: String): Result<String> =
+        cpanelClient.migrateServerStorage(baseUrl, adminKey, direction)
 
     suspend fun resetToBookSeed() = withContext(Dispatchers.IO) {
         dao.clearAllWords()

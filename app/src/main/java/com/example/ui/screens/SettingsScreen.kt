@@ -28,9 +28,13 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -38,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.model.SyncStatus
 import com.example.data.prefs.UserSettings
+import com.example.data.sync.CpanelPingResult
+import com.example.data.sync.CpanelStorageBackendStats
+import com.example.data.sync.CpanelStorageStatusResult
+import com.example.data.sync.storageModeLabelFa
 import com.example.ui.theme.SuccessJade
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,16 +88,22 @@ fun SettingsScreen(
     settings: UserSettings,
     syncStatus: SyncStatus,
     isSyncing: Boolean,
+    cpanelPingInfo: CpanelPingResult?,
+    cpanelServerStatus: CpanelStorageStatusResult?,
     onBack: () -> Unit,
     onUpdateReminder: (Boolean, Int, Int, Int, String) -> Unit,
     onSendTestNotification: () -> Unit,
     onUpdateDarkTheme: (Int) -> Unit,
     onUpdateDailyGoal: (Int) -> Unit,
-    onSaveCpanel: (String, String, String, Boolean) -> Unit,
-    onTestCpanel: (String) -> Unit,
-    onAuthCpanel: (String, String, String, Boolean) -> Unit,
+    onSaveCpanel: (String, String, String, Boolean, String) -> Unit,
+    onUpdateStorageMode: (String) -> Unit,
+    onTestCpanel: (String, String) -> Unit,
+    onAuthCpanel: (String, String, String, Boolean, String) -> Unit,
     onPushSync: () -> Unit,
     onPullSync: () -> Unit,
+    onFetchServerStatus: (String, String) -> Unit,
+    onSetServerStorageMode: (String, String, String) -> Unit,
+    onMigrateServerStorage: (String, String, String) -> Unit,
     onExportJson: (Uri) -> Unit,
     onImportJson: (Uri) -> Unit,
     onExportCsv: (Uri) -> Unit,
@@ -101,6 +116,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showGuideDialog by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showStorageAdmin by remember { mutableStateOf(false) }
 
     var reminderHour by remember(settings.reminderHour) { mutableIntStateOf(settings.reminderHour) }
     var reminderMinute by remember(settings.reminderMinute) { mutableIntStateOf(settings.reminderMinute) }
@@ -114,6 +130,9 @@ fun SettingsScreen(
     var cpanelPassword by remember { mutableStateOf("") }
     var cpanelToken by remember(settings.cpanelApiToken) { mutableStateOf(settings.cpanelApiToken) }
     var autoSync by remember(settings.autoSyncOnLaunch) { mutableStateOf(settings.autoSyncOnLaunch) }
+    var storageMode by remember(settings.cpanelStorageMode) { mutableStateOf(settings.cpanelStorageMode) }
+    // Strictly in-memory admin key; never persisted or logged.
+    var adminKey by remember { mutableStateOf("") }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -235,17 +254,82 @@ fun SettingsScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { onTestCpanel(cpanelUrl) },
+                                onClick = { onTestCpanel(cpanelUrl, storageMode) },
                                 modifier = Modifier.weight(1f).testTag("cpanel_test_btn"),
                             ) { Text("آزمایش اتصال") }
                             Button(
-                                onClick = { onAuthCpanel(cpanelUrl, cpanelEmail, cpanelPassword, false) },
+                                onClick = { onAuthCpanel(cpanelUrl, cpanelEmail, cpanelPassword, false, storageMode) },
                                 modifier = Modifier.weight(1f).testTag("cpanel_login_btn"),
                             ) { Text("ورود") }
                             OutlinedButton(
-                                onClick = { onAuthCpanel(cpanelUrl, cpanelEmail, cpanelPassword, true) },
+                                onClick = { onAuthCpanel(cpanelUrl, cpanelEmail, cpanelPassword, true, storageMode) },
                                 modifier = Modifier.weight(1f).testTag("cpanel_register_btn"),
                             ) { Text("ثبت‌نام") }
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("حالت ذخیره‌سازی سرور (MySQL یا بدون دیتابیس)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listOf(
+                                "auto" to "خودکار",
+                                "mysql" to "دیتابیس MySQL",
+                                "file" to "فایل JSON",
+                            ).forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = storageMode == mode,
+                                    onClick = {
+                                        storageMode = mode
+                                        onUpdateStorageMode(mode)
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("cpanel_mode_$mode"),
+                                )
+                            }
+                        }
+
+                        if (cpanelPingInfo != null) {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth().testTag("cpanel_ping_summary"),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        "حالت فعال سرور: ${storageModeLabelFa(cpanelPingInfo.activeMode)} (تنظیم سرور: ${storageModeLabelFa(cpanelPingInfo.configuredMode)})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        "MySQL: ${if (cpanelPingInfo.mysqlAvailable) "در دسترس" else "غیرفعال"}  •  فایل JSON: ${if (cpanelPingInfo.fileStorageWritable) "قابل نوشتن" else "غیرقابل دسترس"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val policyNote = when {
+                                        cpanelPingInfo.modeLocked -> "تغییر حالت از راه دور توسط سرور قفل شده است."
+                                        cpanelPingInfo.allowClientModeSwitch -> "انتخاب حالت توسط کاربر مجاز است."
+                                        else -> "حالت پیش‌فرض سرور اعمال می‌شود."
+                                    }
+                                    Text(
+                                        policyNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (cpanelPingInfo.modeLocked) MaterialTheme.colorScheme.secondary else SuccessJade,
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -258,7 +342,7 @@ fun SettingsScreen(
                                 checked = autoSync,
                                 onCheckedChange = {
                                     autoSync = it
-                                    onSaveCpanel(cpanelUrl, cpanelEmail, cpanelToken, it)
+                                    onSaveCpanel(cpanelUrl, cpanelEmail, cpanelToken, it, storageMode)
                                 },
                             )
                         }
@@ -281,6 +365,132 @@ fun SettingsScreen(
                                 Icon(Icons.Filled.Sync, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("دریافت از سرور")
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        Surface(
+                            onClick = { showStorageAdmin = !showStorageAdmin },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth().testTag("cpanel_admin_toggle"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                    Text(
+                                        "مدیریت سرور و انتقال داده (File ↔ MySQL)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (showStorageAdmin) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (showStorageAdmin) "بستن مدیریت سرور" else "باز کردن مدیریت سرور",
+                                )
+                            }
+                        }
+
+                        if (showStorageAdmin) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = adminKey,
+                                    onValueChange = { adminKey = it },
+                                    label = { Text("کلید مدیریت سرور (فقط در حافظه موقت)") },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("cpanel_admin_key_input"),
+                                )
+                                OutlinedButton(
+                                    onClick = { onFetchServerStatus(cpanelUrl, adminKey) },
+                                    enabled = cpanelUrl.isNotBlank() && adminKey.isNotBlank() && !isSyncing,
+                                    modifier = Modifier.fillMaxWidth().testTag("cpanel_admin_status_btn"),
+                                ) {
+                                    Icon(Icons.Filled.Storage, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("بررسی آمار سرور")
+                                }
+
+                                if (cpanelServerStatus != null) {
+                                    Surface(
+                                        shape = MaterialTheme.shapes.medium,
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth().testTag("cpanel_admin_stats_card"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                "حالت ثبت‌شده روی سرور: ${storageModeLabelFa(cpanelServerStatus.configuredMode)} (فعال: ${storageModeLabelFa(cpanelServerStatus.activeMode)})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            BackendStatsRow("MySQL", cpanelServerStatus.mysqlAvailable, cpanelServerStatus.mysqlStats)
+                                            BackendStatsRow("فایل JSON", cpanelServerStatus.fileStorageWritable, cpanelServerStatus.fileStats)
+                                            if (cpanelServerStatus.modeLocked) {
+                                                Text(
+                                                    "حالت ذخیره‌سازی در فایل config.php سرور قفل شده است.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text("تغییر دائم حالت ذخیره‌سازی سرور:", style = MaterialTheme.typography.labelMedium)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    listOf(
+                                        "auto" to "خودکار",
+                                        "mysql" to "MySQL",
+                                        "file" to "فایل JSON",
+                                    ).forEach { (mode, label) ->
+                                        val isCurrentServerMode = cpanelServerStatus?.configuredMode == mode
+                                        FilterChip(
+                                            selected = isCurrentServerMode,
+                                            enabled = cpanelUrl.isNotBlank() && adminKey.isNotBlank() && !isSyncing && cpanelServerStatus?.modeLocked != true,
+                                            onClick = { onSetServerStorageMode(cpanelUrl, adminKey, mode) },
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("cpanel_server_mode_$mode"),
+                                        )
+                                    }
+                                }
+
+                                Text("انتقال داده بین فایل JSON و دیتابیس MySQL:", style = MaterialTheme.typography.labelMedium)
+                                val canMigrate = cpanelUrl.isNotBlank() &&
+                                    adminKey.isNotBlank() &&
+                                    !isSyncing &&
+                                    (cpanelServerStatus?.mysqlAvailable ?: cpanelPingInfo?.mysqlAvailable ?: false) &&
+                                    (cpanelServerStatus?.fileStorageWritable ?: cpanelPingInfo?.fileStorageWritable ?: false)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onMigrateServerStorage(cpanelUrl, adminKey, "file_to_mysql") },
+                                        enabled = canMigrate,
+                                        modifier = Modifier.weight(1f).testTag("cpanel_migrate_file_to_mysql"),
+                                    ) { Text("از فایل به MySQL") }
+                                    OutlinedButton(
+                                        onClick = { onMigrateServerStorage(cpanelUrl, adminKey, "mysql_to_file") },
+                                        enabled = canMigrate,
+                                        modifier = Modifier.weight(1f).testTag("cpanel_migrate_mysql_to_file"),
+                                    ) { Text("از MySQL به فایل") }
+                                }
                             }
                         }
                     }
@@ -444,7 +654,7 @@ fun SettingsScreen(
             text = {
                 Text(
                     "۱. اپلیکیشن به‌صورت ۱۰۰٪ آفلاین کار می‌کند و همه واژگان از کتاب «واژه‌نامه خوری» بهرام فره‌وشی استخراج شده‌اند.\n\n" +
-                        "۲. برای همگام‌سازی بین چند دستگاه روی هاست اشتراکی cPanel، فایل‌های پوشه cpanel_backend (شامل api.php و schema.sql) را طبق README_CPANEL.md روی هاست آپلود کنید و آدرس HTTPS آن را در همین صفحه وارد نمایید.\n\n" +
+                        "۲. برای همگام‌سازی بین چند دستگاه روی هاست اشتراکی cPanel، سرور به‌صورت دوحالته از هر دو روش دیتابیس MySQL و فایل‌های JSON بدون نیاز به دیتابیس پشتیبانی می‌کند. فایل‌های پوشه cpanel_backend (شامل api.php، config.example.php و .htaccess) را طبق README_CPANEL.md روی هاست آپلود کنید و حالت دلخواه (خودکار / MySQL / فایل) را در همین صفحه انتخاب نمایید.\n\n" +
                         "۳. برای داشتن صدای اصیل گویشور خوری، فایل‌های MP3/WAV/M4A خود را در «استودیو صدا» وارد کرده و به‌عنوان مرجع علامت بزنید."
                 )
             },
@@ -469,4 +679,25 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun BackendStatsRow(
+    title: String,
+    available: Boolean,
+    stats: CpanelStorageBackendStats?,
+) {
+    val detail = when {
+        !available -> "غیرفعال / غیرقابل دسترس"
+        stats == null -> "در دسترس"
+        else -> {
+            val kb = "%.1f".format(Locale.US, stats.sizeBytes / 1024.0)
+            "${stats.users} کاربر · ${stats.snapshots} نسخه · $kb KB"
+        }
+    }
+    Text(
+        text = "$title: $detail",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+    )
 }

@@ -30,6 +30,7 @@ data class UserSettings(
     val cpanelBaseUrl: String = "",
     val cpanelApiToken: String = "",
     val cpanelEmail: String = "",
+    val cpanelStorageMode: String = "auto", // auto | mysql | file
     val lastCloudSyncTimestamp: Long = 0L,
     val autoSyncOnLaunch: Boolean = true,
     val recentSearches: List<String> = emptyList(),
@@ -51,6 +52,7 @@ class UserPreferences(private val context: Context) {
         val CPANEL_BASE_URL = stringPreferencesKey("cpanel_base_url")
         val CPANEL_API_TOKEN = stringPreferencesKey("cpanel_api_token")
         val CPANEL_EMAIL = stringPreferencesKey("cpanel_email")
+        val CPANEL_STORAGE_MODE = stringPreferencesKey("cpanel_storage_mode")
         val LAST_CLOUD_SYNC_TS = longPreferencesKey("last_cloud_sync_ts")
         val AUTO_SYNC_ON_LAUNCH = booleanPreferencesKey("auto_sync_on_launch")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
@@ -71,6 +73,7 @@ class UserPreferences(private val context: Context) {
             cpanelBaseUrl = prefs[Keys.CPANEL_BASE_URL] ?: "",
             cpanelApiToken = prefs[Keys.CPANEL_API_TOKEN] ?: "",
             cpanelEmail = prefs[Keys.CPANEL_EMAIL] ?: "",
+            cpanelStorageMode = prefs[Keys.CPANEL_STORAGE_MODE] ?: "auto",
             lastCloudSyncTimestamp = prefs[Keys.LAST_CLOUD_SYNC_TS] ?: 0L,
             autoSyncOnLaunch = prefs[Keys.AUTO_SYNC_ON_LAUNCH] ?: true,
             recentSearches = prefs[Keys.RECENT_SEARCHES]
@@ -103,13 +106,26 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.LAST_BACKUP_TS] = ts }
     }
 
-    suspend fun setCpanelConfig(baseUrl: String, email: String, apiToken: String, autoSync: Boolean = true) {
+    suspend fun setCpanelConfig(
+        baseUrl: String,
+        email: String,
+        apiToken: String,
+        autoSync: Boolean = true,
+        storageMode: String = "auto",
+    ) {
+        val safeMode = if (storageMode in listOf("auto", "mysql", "file")) storageMode else "auto"
         context.dataStore.edit { prefs ->
             prefs[Keys.CPANEL_BASE_URL] = baseUrl.trim()
             prefs[Keys.CPANEL_EMAIL] = email.trim()
             prefs[Keys.CPANEL_API_TOKEN] = apiToken.trim()
             prefs[Keys.AUTO_SYNC_ON_LAUNCH] = autoSync
+            prefs[Keys.CPANEL_STORAGE_MODE] = safeMode
         }
+    }
+
+    suspend fun setCpanelStorageMode(storageMode: String) {
+        val safeMode = if (storageMode in listOf("auto", "mysql", "file")) storageMode else "auto"
+        context.dataStore.edit { it[Keys.CPANEL_STORAGE_MODE] = safeMode }
     }
 
     suspend fun setLastCloudSyncTimestamp(ts: Long) {

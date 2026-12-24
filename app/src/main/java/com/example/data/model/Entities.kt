@@ -210,6 +210,7 @@ data class SyncStatus(
     val isOfflineAvailable: Boolean = true,
     val serverHost: String = "",
     val accountEmail: String = "",
+    val storageMode: String = "auto",
     val pendingChangesCount: Int = 0,
     val lastLocalBackupAt: Long? = null,
     val lastCloudSyncAt: Long? = null,

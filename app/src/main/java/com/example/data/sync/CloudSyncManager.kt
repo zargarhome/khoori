@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 data class CpanelAuthResult(
     val token: String,
     val email: String,
+    val storageMode: String = "auto",
     val message: String,
 )
 
@@ -26,11 +27,48 @@ data class CpanelPullResult(
     val quizzes: List<QuizAttemptEntity>,
     val studyLogs: List<StudyLogEntity>,
     val serverTime: Long,
+    val storageMode: String = "auto",
 )
 
+data class CpanelPingResult(
+    val version: String,
+    val configuredMode: String,
+    val activeMode: String,
+    val allowClientModeSwitch: Boolean,
+    val modeLocked: Boolean,
+    val mysqlAvailable: Boolean,
+    val fileStorageWritable: Boolean,
+    val adminConfigured: Boolean,
+    val message: String,
+)
+
+data class CpanelStorageBackendStats(
+    val users: Int,
+    val snapshots: Int,
+    val sizeBytes: Long,
+)
+
+data class CpanelStorageStatusResult(
+    val configuredMode: String,
+    val activeMode: String,
+    val allowClientModeSwitch: Boolean,
+    val modeLocked: Boolean,
+    val mysqlAvailable: Boolean,
+    val mysqlStats: CpanelStorageBackendStats?,
+    val fileStorageWritable: Boolean,
+    val fileStats: CpanelStorageBackendStats?,
+)
+
+fun storageModeLabelFa(mode: String): String = when (mode.lowercase()) {
+    "mysql" -> "دیتابیس MySQL"
+    "file" -> "فایل JSON (بدون دیتابیس)"
+    "auto" -> "خودکار (MySQL / فایل)"
+    else -> mode
+}
+
 /**
- * HTTPS client for self-hosted cPanel PHP/MySQL sync backend (see cpanel_backend/api.php).
- * Validates HTTPS endpoints, sends Bearer auth tokens, and gracefully surfaces Persian errors.
+ * HTTPS client for self-hosted dual-mode cPanel PHP backend (MySQL + database-free JSON files).
+ * Validates HTTPS endpoints, sends Bearer auth & optional X-Storage-Mode headers, and surfaces Persian errors.
  */
 class CpanelSyncClient {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -44,6 +82,7 @@ class CpanelSyncClient {
         baseUrl: String,
         email: String,
         apiToken: String,
+        storageMode: String,
         pendingChanges: Int,
         lastBackupAt: Long?,
         lastCloudSyncAt: Long?,
@@ -51,21 +90,23 @@ class CpanelSyncClient {
         val cleanUrl = baseUrl.trim()
         val isConfigured = cleanUrl.isNotBlank() && apiToken.isNotBlank()
         val host = runCatching { URI(cleanUrl).host.orEmpty() }.getOrDefault("")
+        val modeLabel = storageModeLabelFa(storageMode)
         val message = when {
             isConfigured && pendingChanges > 0 ->
-                "متصل به هاست cPanel ($host) — $pendingChanges تغییر آفلاین در صف همگام‌سازی است."
+                "متصل به هاست cPanel ($host · $modeLabel) — $pendingChanges تغییر آفلاین در صف همگام‌سازی است."
             isConfigured ->
-                "متصل به هاست cPanel ($host) — تمام داده‌ها روی دستگاه نیز به‌صورت آفلاین در دسترس‌اند."
+                "متصل به هاست cPanel ($host · $modeLabel) — تمام داده‌ها روی دستگاه نیز به‌صورت آفلاین در دسترس‌اند."
             cleanUrl.isNotBlank() ->
-                "آدرس هاست ثبت شده است؛ برای همگام‌سازی، وارد حساب کاربری شوید یا توکن API را وارد کنید."
+                "آدرس هاست ثبت شده است ($modeLabel)؛ برای همگام‌سازی، وارد حساب کاربری شوید."
             else ->
-                "حالت آفلاین کامل فعال است. برای همگام‌سازی بین دستگاه‌ها، آدرس هاست اشتراکی cPanel خود را در تنظیمات وارد کنید."
+                "حالت آفلاین کامل فعال است. برای همگام‌سازی با MySQL یا فایل JSON، آدرس هاست cPanel را وارد کنید."
         }
         return SyncStatus(
             isCloudConnected = isConfigured,
             isOfflineAvailable = true,
             serverHost = host,
             accountEmail = email,
+            storageMode = storageMode,
             pendingChangesCount = pendingChanges,
             lastLocalBackupAt = lastBackupAt?.takeIf { it > 0L },
             lastCloudSyncAt = lastCloudSyncAt?.takeIf { it > 0L },
@@ -86,29 +127,57 @@ class CpanelSyncClient {
         return "$endpoint?action=$action"
     }
 
-    suspend fun testConnection(baseUrl: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = validateEndpoint(baseUrl, "ping")
-            val request = Request.Builder().url(url).get().build()
-            client.newCall(request).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    error("سرور پاسخ ناموفق داد (${resp.code}). مسیر api.php را بررسی کنید.")
+    private fun Request.Builder.withStorageMode(storageMode: String): Request.Builder {
+        val normalized = storageMode.lowercase().trim()
+        if (normalized in listOf("auto", "mysql", "file")) {
+            header("X-Storage-Mode", normalized)
+        }
+        return this
+    }
+
+    suspend fun testConnection(baseUrl: String, preferredMode: String = "auto"): Result<CpanelPingResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = validateEndpoint(baseUrl, "ping")
+                val request = Request.Builder()
+                    .url(url)
+                    .withStorageMode(preferredMode)
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(body) }.getOrNull()
+                        ?: error("سرور پاسخ نامعتبر داد (${resp.code}). مسیر api.php را بررسی کنید.")
+                    if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                        error(json.optString("error", json.optString("message", "پاسخ سرور معتبر نیست (${resp.code}).")))
+                    }
+                    val active = json.optString("activeMode", "mysql")
+                    val configured = json.optString("configuredMode", "auto")
+                    val version = json.optString("version", "v3")
+                    CpanelPingResult(
+                        version = version,
+                        configuredMode = configured,
+                        activeMode = active,
+                        allowClientModeSwitch = json.optBoolean("allowClientModeSwitch", false),
+                        modeLocked = json.optBoolean("modeLocked", false),
+                        mysqlAvailable = json.optBoolean("mysqlAvailable", false),
+                        fileStorageWritable = json.optBoolean("fileStorageWritable", false),
+                        adminConfigured = json.optBoolean("adminConfigured", false),
+                        message = json.optString(
+                            "message",
+                            "اتصال امن HTTPS برقرار است — حالت فعال: ${storageModeLabelFa(active)}",
+                        ),
+                    )
                 }
-                val json = JSONObject(body)
-                if (!json.optBoolean("ok", false)) {
-                    error(json.optString("error", "پاسخ سرور معتبر نیست."))
-                }
-                "اتصال امن HTTPS به هاست cPanel برقرار است (${json.optString("version", "v2")})."
             }
         }
-    }
 
     suspend fun loginOrRegister(
         baseUrl: String,
         email: String,
         password: String,
         isRegister: Boolean,
+        preferredMode: String = "auto",
     ): Result<CpanelAuthResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(email.isNotBlank() && email.contains("@")) { "ایمیل معتبر وارد کنید." }
@@ -121,6 +190,7 @@ class CpanelSyncClient {
             }
             val request = Request.Builder()
                 .url(url)
+                .withStorageMode(preferredMode)
                 .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
             client.newCall(request).execute().use { resp ->
@@ -131,10 +201,16 @@ class CpanelSyncClient {
                     error(json.optString("error", "خطا در احراز هویت (${resp.code})."))
                 }
                 val token = json.getString("token")
+                val activeMode = json.optString("storageMode", preferredMode)
                 CpanelAuthResult(
                     token = token,
                     email = json.optString("email", email.trim()),
-                    message = if (isRegister) "حساب کاربری روی هاست ساخته شد." else "ورود به حساب هاست انجام شد.",
+                    storageMode = activeMode,
+                    message = if (isRegister) {
+                        "حساب کاربری روی ${storageModeLabelFa(activeMode)} ساخته شد."
+                    } else {
+                        "ورود به حساب (${storageModeLabelFa(activeMode)}) انجام شد."
+                    },
                 )
             }
         }
@@ -146,6 +222,7 @@ class CpanelSyncClient {
         words: List<VocabWordEntity>,
         quizzes: List<QuizAttemptEntity>,
         studyLogs: List<StudyLogEntity>,
+        preferredMode: String = "auto",
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiToken.isNotBlank()) { "ابتدا وارد حساب هاست cPanel شوید." }
@@ -154,6 +231,7 @@ class CpanelSyncClient {
             val request = Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer $apiToken")
+                .withStorageMode(preferredMode)
                 .post(jsonBody.toRequestBody(jsonMediaType))
                 .build()
             client.newCall(request).execute().use { resp ->
@@ -164,7 +242,8 @@ class CpanelSyncClient {
                     error(json.optString("error", "خطا در ارسال داده‌ها (${resp.code})."))
                 }
                 val syncedCount = json.optInt("wordsSynced", words.size)
-                "$syncedCount واژه و سوابق یادگیری روی هاست cPanel ذخیره شد."
+                val activeMode = json.optString("storageMode", preferredMode)
+                "$syncedCount واژه روی ${storageModeLabelFa(activeMode)} ذخیره شد."
             }
         }
     }
@@ -172,6 +251,7 @@ class CpanelSyncClient {
     suspend fun pullSync(
         baseUrl: String,
         apiToken: String,
+        preferredMode: String = "auto",
     ): Result<CpanelPullResult> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiToken.isNotBlank()) { "ابتدا وارد حساب هاست cPanel شوید." }
@@ -179,6 +259,7 @@ class CpanelSyncClient {
             val request = Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer $apiToken")
+                .withStorageMode(preferredMode)
                 .get()
                 .build()
             client.newCall(request).execute().use { resp ->
@@ -194,7 +275,107 @@ class CpanelSyncClient {
                     quizzes = quizzes,
                     studyLogs = logs,
                     serverTime = json.optLong("serverTime", System.currentTimeMillis()),
+                    storageMode = json.optString("storageMode", preferredMode),
                 )
+            }
+        }
+    }
+
+    private fun parseBackendStats(obj: JSONObject?): CpanelStorageBackendStats? {
+        obj ?: return null
+        return CpanelStorageBackendStats(
+            users = obj.optInt("users", 0),
+            snapshots = obj.optInt("snapshots", 0),
+            sizeBytes = obj.optLong("sizeBytes", 0L),
+        )
+    }
+
+    suspend fun fetchStorageStatus(
+        baseUrl: String,
+        adminKey: String,
+    ): Result<CpanelStorageStatusResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(adminKey.isNotBlank()) { "کلید مدیریت سرور (admin_key) را وارد کنید." }
+            val url = validateEndpoint(baseUrl, "storage_status")
+            val request = Request.Builder()
+                .url(url)
+                .header("X-Admin-Key", adminKey.trim())
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                    ?: error("پاسخ نامعتبر از سرور (${resp.code}).")
+                if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                    error(json.optString("error", "خطا در دریافت وضعیت ذخیره‌سازی (${resp.code})."))
+                }
+                CpanelStorageStatusResult(
+                    configuredMode = json.optString("configuredMode", "auto"),
+                    activeMode = json.optString("activeMode", "unavailable"),
+                    allowClientModeSwitch = json.optBoolean("allowClientModeSwitch", false),
+                    modeLocked = json.optBoolean("modeLocked", false),
+                    mysqlAvailable = json.optBoolean("mysqlAvailable", false),
+                    mysqlStats = parseBackendStats(json.optJSONObject("mysqlStats")),
+                    fileStorageWritable = json.optBoolean("fileStorageWritable", false),
+                    fileStats = parseBackendStats(json.optJSONObject("fileStats")),
+                )
+            }
+        }
+    }
+
+    suspend fun setServerStorageMode(
+        baseUrl: String,
+        adminKey: String,
+        newMode: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(adminKey.isNotBlank()) { "کلید مدیریت سرور (admin_key) را وارد کنید." }
+            val safeMode = newMode.lowercase().trim()
+            require(safeMode in listOf("auto", "mysql", "file")) { "حالت ذخیره‌سازی نامعتبر است." }
+            val url = validateEndpoint(baseUrl, "set_mode")
+            val payload = JSONObject().apply { put("storageMode", safeMode) }
+            val request = Request.Builder()
+                .url(url)
+                .header("X-Admin-Key", adminKey.trim())
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                    ?: error("پاسخ نامعتبر از سرور (${resp.code}).")
+                if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                    error(json.optString("error", "تغییر حالت ذخیره‌سازی ناموفق بود (${resp.code})."))
+                }
+                json.optString("message", "حالت ذخیره‌سازی سرور روی ${storageModeLabelFa(safeMode)} ذخیره شد.")
+            }
+        }
+    }
+
+    suspend fun migrateServerStorage(
+        baseUrl: String,
+        adminKey: String,
+        direction: String,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(adminKey.isNotBlank()) { "کلید مدیریت سرور (admin_key) را وارد کنید." }
+            require(direction == "file_to_mysql" || direction == "mysql_to_file") {
+                "جهت انتقال نامعتبر است."
+            }
+            val url = validateEndpoint(baseUrl, "migrate")
+            val payload = JSONObject().apply { put("direction", direction) }
+            val request = Request.Builder()
+                .url(url)
+                .header("X-Admin-Key", adminKey.trim())
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                    ?: error("پاسخ نامعتبر از سرور (${resp.code}).")
+                if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                    error(json.optString("error", "انتقال داده‌ها ناموفق بود (${resp.code})."))
+                }
+                json.optString("message", "انتقال داده‌ها با موفقیت انجام شد.")
             }
         }
     }

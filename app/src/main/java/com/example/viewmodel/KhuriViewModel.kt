@@ -29,6 +29,8 @@ import com.example.data.search.DictionarySearchScope
 import com.example.data.search.DictionarySortOrder
 import com.example.data.search.SmartSearchEngine
 import com.example.data.seed.SeedGrammar
+import com.example.data.sync.CpanelPingResult
+import com.example.data.sync.CpanelStorageStatusResult
 import com.example.notifications.DailyReminderScheduler
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,6 +128,12 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _cpanelPingInfo = MutableStateFlow<CpanelPingResult?>(null)
+    val cpanelPingInfo: StateFlow<CpanelPingResult?> = _cpanelPingInfo.asStateFlow()
+
+    private val _cpanelServerStatus = MutableStateFlow<CpanelStorageStatusResult?>(null)
+    val cpanelServerStatus: StateFlow<CpanelStorageStatusResult?> = _cpanelServerStatus.asStateFlow()
+
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
@@ -162,6 +170,7 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
             baseUrl = s.cpanelBaseUrl,
             email = s.cpanelEmail,
             apiToken = s.cpanelApiToken,
+            storageMode = s.cpanelStorageMode,
             pendingChanges = pending,
             lastBackupAt = s.lastBackupTimestamp,
             lastCloudSyncAt = s.lastCloudSyncTimestamp,
@@ -322,7 +331,7 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
             val s = prefs.settings.first()
             if (s.autoSyncOnLaunch && s.cpanelBaseUrl.isNotBlank() && s.cpanelApiToken.isNotBlank()) {
                 if (allWords.value.any { it.syncDirty }) {
-                    repository.pushToCpanel(s.cpanelBaseUrl, s.cpanelApiToken).onSuccess {
+                    repository.pushToCpanel(s.cpanelBaseUrl, s.cpanelApiToken, s.cpanelStorageMode).onSuccess {
                         prefs.setLastCloudSyncTimestamp(System.currentTimeMillis())
                     }
                 }
@@ -803,30 +812,51 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setDailyGoal(goal) }
     }
 
-    // cPanel Shared Hosting Sync
-    fun saveCpanelSettings(baseUrl: String, email: String, apiToken: String, autoSync: Boolean) {
+    // cPanel Shared Hosting Sync (Dual-Mode: MySQL + File JSON)
+    fun saveCpanelSettings(
+        baseUrl: String,
+        email: String,
+        apiToken: String,
+        autoSync: Boolean,
+        storageMode: String = settings.value.cpanelStorageMode,
+    ) {
         viewModelScope.launch {
-            prefs.setCpanelConfig(baseUrl, email, apiToken, autoSync)
+            prefs.setCpanelConfig(baseUrl, email, apiToken, autoSync, storageMode)
             _snackbarMessages.tryEmit("تنظیمات هاست cPanel ذخیره شد.")
         }
     }
 
-    fun testCpanelConnection(baseUrl: String) {
+    fun updateCpanelStorageMode(storageMode: String) {
+        viewModelScope.launch {
+            prefs.setCpanelStorageMode(storageMode)
+        }
+    }
+
+    fun testCpanelConnection(baseUrl: String, preferredMode: String = settings.value.cpanelStorageMode) {
         viewModelScope.launch {
             _isSyncing.value = true
-            repository.testCpanelConnection(baseUrl)
-                .onSuccess { _snackbarMessages.tryEmit(it) }
+            repository.testCpanelConnection(baseUrl, preferredMode)
+                .onSuccess { info ->
+                    _cpanelPingInfo.value = info
+                    _snackbarMessages.tryEmit(info.message)
+                }
                 .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در اتصال به سرور cPanel.") }
             _isSyncing.value = false
         }
     }
 
-    fun authenticateCpanel(baseUrl: String, email: String, password: String, isRegister: Boolean) {
+    fun authenticateCpanel(
+        baseUrl: String,
+        email: String,
+        password: String,
+        isRegister: Boolean,
+        preferredMode: String = settings.value.cpanelStorageMode,
+    ) {
         viewModelScope.launch {
             _isSyncing.value = true
-            repository.authenticateCpanel(baseUrl, email, password, isRegister)
+            repository.authenticateCpanel(baseUrl, email, password, isRegister, preferredMode)
                 .onSuccess { res ->
-                    prefs.setCpanelConfig(baseUrl, res.email, res.token, settings.value.autoSyncOnLaunch)
+                    prefs.setCpanelConfig(baseUrl, res.email, res.token, settings.value.autoSyncOnLaunch, preferredMode)
                     _snackbarMessages.tryEmit(res.message)
                 }
                 .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در ورود به هاست.") }
@@ -838,7 +868,7 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val s = settings.value
             _isSyncing.value = true
-            repository.pushToCpanel(s.cpanelBaseUrl, s.cpanelApiToken)
+            repository.pushToCpanel(s.cpanelBaseUrl, s.cpanelApiToken, s.cpanelStorageMode)
                 .onSuccess { msg ->
                     prefs.setLastCloudSyncTimestamp(System.currentTimeMillis())
                     _snackbarMessages.tryEmit(msg)
@@ -852,12 +882,56 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val s = settings.value
             _isSyncing.value = true
-            repository.pullFromCpanel(s.cpanelBaseUrl, s.cpanelApiToken)
+            repository.pullFromCpanel(s.cpanelBaseUrl, s.cpanelApiToken, s.cpanelStorageMode)
                 .onSuccess { pulled ->
                     prefs.setLastCloudSyncTimestamp(System.currentTimeMillis())
                     _snackbarMessages.tryEmit("${pulled.words.size} واژه از هاست cPanel دریافت و همگام شد.")
                 }
                 .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در دریافت از سرور.") }
+            _isSyncing.value = false
+        }
+    }
+
+    fun fetchCpanelStorageStatus(baseUrl: String, adminKey: String) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            repository.fetchCpanelStorageStatus(baseUrl, adminKey)
+                .onSuccess { status ->
+                    _cpanelServerStatus.value = status
+                    _snackbarMessages.tryEmit("وضعیت ذخیره‌سازی سرور دریافت شد.")
+                }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در دریافت وضعیت سرور.") }
+            _isSyncing.value = false
+        }
+    }
+
+    fun setCpanelServerStorageMode(baseUrl: String, adminKey: String, newMode: String) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            repository.setCpanelServerStorageMode(baseUrl, adminKey, newMode)
+                .onSuccess { msg ->
+                    _snackbarMessages.tryEmit(msg)
+                    prefs.setCpanelStorageMode(newMode)
+                    repository.fetchCpanelStorageStatus(baseUrl, adminKey)
+                        .onSuccess { _cpanelServerStatus.value = it }
+                    repository.testCpanelConnection(baseUrl, newMode)
+                        .onSuccess { _cpanelPingInfo.value = it }
+                }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در تغییر حالت ذخیره‌سازی سرور.") }
+            _isSyncing.value = false
+        }
+    }
+
+    fun migrateCpanelServerStorage(baseUrl: String, adminKey: String, direction: String) {
+        viewModelScope.launch {
+            _isSyncing.value = true
+            repository.migrateCpanelServerStorage(baseUrl, adminKey, direction)
+                .onSuccess { msg ->
+                    _snackbarMessages.tryEmit(msg)
+                    repository.fetchCpanelStorageStatus(baseUrl, adminKey)
+                        .onSuccess { _cpanelServerStatus.value = it }
+                }
+                .onFailure { _snackbarMessages.tryEmit(it.message ?: "خطا در انتقال داده بین File و MySQL.") }
             _isSyncing.value = false
         }
     }

@@ -128,6 +128,8 @@ private fun KhuriAppRoot(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val cpanelPingInfo by viewModel.cpanelPingInfo.collectAsStateWithLifecycle()
+    val cpanelServerStatus by viewModel.cpanelServerStatus.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchScope by viewModel.searchScope.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
@@ -273,16 +275,22 @@ private fun KhuriAppRoot(
                         settings = settings,
                         syncStatus = syncStatus,
                         isSyncing = isSyncing,
+                        cpanelPingInfo = cpanelPingInfo,
+                        cpanelServerStatus = cpanelServerStatus,
                         onBack = { showSettings = false },
                         onUpdateReminder = { en, h, m, cnt, days -> viewModel.updateReminder(en, h, m, cnt, days) },
                         onSendTestNotification = { viewModel.sendTestNotification() },
                         onUpdateDarkTheme = { viewModel.updateDarkThemeMode(it) },
                         onUpdateDailyGoal = { viewModel.updateDailyGoal(it) },
-                        onSaveCpanel = { url, email, tok, auto -> viewModel.saveCpanelSettings(url, email, tok, auto) },
-                        onTestCpanel = { viewModel.testCpanelConnection(it) },
-                        onAuthCpanel = { url, em, pw, reg -> viewModel.authenticateCpanel(url, em, pw, reg) },
+                        onSaveCpanel = { url, email, tok, auto, mode -> viewModel.saveCpanelSettings(url, email, tok, auto, mode) },
+                        onUpdateStorageMode = { viewModel.updateCpanelStorageMode(it) },
+                        onTestCpanel = { url, mode -> viewModel.testCpanelConnection(url, mode) },
+                        onAuthCpanel = { url, em, pw, reg, mode -> viewModel.authenticateCpanel(url, em, pw, reg, mode) },
                         onPushSync = { viewModel.pushCpanelSync() },
                         onPullSync = { viewModel.pullCpanelSync() },
+                        onFetchServerStatus = { url, key -> viewModel.fetchCpanelStorageStatus(url, key) },
+                        onSetServerStorageMode = { url, key, mode -> viewModel.setCpanelServerStorageMode(url, key, mode) },
+                        onMigrateServerStorage = { url, key, dir -> viewModel.migrateCpanelServerStorage(url, key, dir) },
                         onExportJson = { viewModel.exportBackup(it) },
                         onImportJson = { viewModel.importBackup(it) },
                         onExportCsv = { viewModel.exportCsv(it) },
