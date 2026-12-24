@@ -107,6 +107,9 @@ interface KhuriDao {
     @Query("SELECT COUNT(*) FROM stories")
     suspend fun countStories(): Int
 
+    @Query("SELECT * FROM stories")
+    suspend fun getAllStoriesSnapshot(): List<StoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStory(story: StoryEntity)
 
@@ -121,6 +124,9 @@ interface KhuriDao {
 
     @Query("SELECT * FROM story_questions")
     fun observeAllStoryQuestions(): Flow<List<StoryComprehensionQuestionEntity>>
+
+    @Query("SELECT * FROM story_questions")
+    suspend fun getAllStoryQuestionsSnapshot(): List<StoryComprehensionQuestionEntity>
 
     @Query("SELECT COUNT(*) FROM story_questions")
     suspend fun countStoryQuestions(): Int

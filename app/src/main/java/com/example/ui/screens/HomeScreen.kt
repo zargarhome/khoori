@@ -308,8 +308,8 @@ fun HomeScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     QuickShortcutCard(
                         icon = Icons.Filled.MenuBook,
-                        title = "داستانک و ترانه",
-                        subtitle = "درک مطلب تعاملی",
+                        title = "داستان تعاملی",
+                        subtitle = "ترجمه، صوت و انتخاب مسیر",
                         onClick = onOpenStories,
                         modifier = Modifier.weight(1f).testTag("home_shortcut_stories"),
                     )

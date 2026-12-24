@@ -715,6 +715,86 @@ pelām debi a tāhān hidā. safāya bebar!""",
             imageKey = "oasis",
             pdfPages = "بازخوانی ص ۳۴، ۴۱، ۴۲، ۴۴، ۵۳، ۵۹",
         ),
+        StoryEntity(
+            id = "short_home_evening",
+            titleFa = "داستان کوتاه: شب‌نشینی و چراغ در خانه خور",
+            subtitleFa = "گفتگوهای شبانه خانه، چراغ، در، آتش و خواب",
+            narratorNote = "ساخته‌شده منحصراً با جملات اصیل ص ۳۱، ۳۷، ۳۸ و ۴۳ واژه‌نامه خوری",
+            type = "short_story",
+            khuriLatinText = """čero dageren tā keyyā ruš bu. dār hebandan ke havā xonaken.
+
+čue xōš xob desūži, valey āya°r hemmarda°. āya°r gāye ka!
+
+ri bu~ fa°ftān gētaren, valey emšow tu serā bemāndem. čero hekōš, mo hoya°m te!""",
+            persianText = """چراغ را روشن کن تا اتاق روشن شود. در را ببندید که هوا سرد است.
+
+چوب خشک خوب می‌سوزد، ولی آتش خاموش است. آتش را فوت کن!
+
+روی بام خوابیدن بهتر است، اما امشب در خانه ماندیم. چراغ را خاموش کن، من خوابم می‌آید!""",
+            linkedKeywords = "čero,keyyā,dār,havā,āya°r,serā,hoya°m",
+            imageKey = "oasis",
+            pdfPages = "بازخوانی ص ۳۱، ۳۷، ۳۸ و ۴۳",
+        ),
+        StoryEntity(
+            id = "short_farm_harvest",
+            titleFa = "داستان کوتاه: فصل درو و خرمن در خور",
+            subtitleFa = "تمرین واژگان کشاورزی، گندم، داس و دروگری",
+            narratorNote = "ساخته‌شده منحصراً با جملات اصیل ص ۱۷ تا ۲۰ واژه‌نامه خوری",
+            type = "short_story",
+            khuriLatinText = """sebi derow gār bā dās be xarā beše. ǰow begōyā o hužun ɣon dekā!
+
+dās tiž dekaran ri sendun. mu ɣon dekarom o mu ɣondom kart.
+
+ye tīvār gānom a°nbār bebar. elaf dego bečenan!""",
+            persianText = """صبح دروگر با داس به مزرعه رفت. جو رسیده است، خوشه‌ها را جمع کن!
+
+داس را روی سندان تیز می‌کنند. من جمع می‌کنم و من جمع کردم.
+
+یک جوال گندم به انبار ببر. علف را باید چید!""",
+            linkedKeywords = "derow gār,dās,xarā,ǰow,sendu~,ga°nām,a°nbār",
+            imageKey = "oasis",
+            pdfPages = "بازخوانی ص ۱۷ تا ۲۰",
+        ),
+        StoryEntity(
+            id = "short_bread_kitchen",
+            titleFa = "داستان کوتاه: پختن نان و شام خانوادگی",
+            subtitleFa = "کاربرد واژگان آشپزی، نان، تنور و تغذیه روزانه",
+            narratorNote = "ساخته‌شده منحصراً با جملات اصیل ص ۳۹ و ۴۰ واژه‌نامه خوری",
+            type = "short_story",
+            khuriLatinText = """nu~vā ārt o xamir māyo biāvard. nune berešto tu tanir bepuxt.
+
+ev čegum peydon baladen. emšow šim ow gēšt o dām peyde polo zardu.
+
+agā gešii befā! mo sēr hebiāhām.""",
+            persianText = """نانوا آرد و خمیرمایه آورد. نان برشته در تنور پخت.
+
+او چیز پختن بلد است. امشب شام آبگوشت و دم‌پختک ارزن داریم.
+
+اگر گرسنه هستی بخور! من سیر شده‌ام.""",
+            linkedKeywords = "nu~vā,ārt,xamir,tanir,ow gēšt,dām peyd,sēr",
+            imageKey = "oasis",
+            pdfPages = "بازخوانی ص ۳۹ و ۴۰",
+        ),
+        StoryEntity(
+            id = "short_camels_animals",
+            titleFa = "داستان کوتاه: ساربان و دام‌های روستا",
+            subtitleFa = "واژگان حیوانات خانگی، شتر، گله و چراگاه",
+            narratorNote = "ساخته‌شده منحصراً با جملات اصیل ص ۸ تا ۱۳ واژه‌نامه خوری",
+            type = "short_story",
+            khuriLatinText = """gelā biāvu o gow beččarani! čoppu~ bā sa°g be marte beše.
+
+sārevu~ ešta°re ye kuhono begiraft. i~ sa°g pārs dekā o nāzu xa°r xa°r dekā.
+
+evun nun befard o mu pās dedušame.""",
+            persianText = """گله آمد و گاو چرید! چوپان با سگ به چراگاه رفت.
+
+ساربان شتر یک‌کوهانه را گرفت. این سگ پارس می‌کند و گربه خرخر می‌کند.
+
+آن‌ها نان خوردند و من بز را می‌دوشم.""",
+            linkedKeywords = "galā,gow,čoppu~,sa°g,ešta°r,nāzu,pāss",
+            imageKey = "oasis",
+            pdfPages = "بازخوانی ص ۸ تا ۱۳",
+        ),
     )
 
     fun storyQuestions(): List<StoryComprehensionQuestionEntity> = listOf(
@@ -759,6 +839,46 @@ pelām debi a tāhān hidā. safāya bebar!""",
             explanationFa = "بیت آخر ترانه می‌گوید: mahē čārdā miyune sāragune.",
         ),
         StoryComprehensionQuestionEntity(
+            storyId = "song_tandorost",
+            questionFa = "در ترانه «تن درست و دل شاد»، دیوار خانه از چیست؟",
+            optionA = "از سنگ مرمر",
+            optionB = "از خشت",
+            optionC = "از برگ نخل",
+            optionD = "از آجر لعابی",
+            correctIndex = 1,
+            explanationFa = "در ترانه آمده: darune kolle ze ču, buyen o dovāle xešt (درها از چوب و دیوارش از خشت).",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "song_owsang",
+            questionFa = "واژه خوری «owsāng» در ترانه «ای که اوسنگن پری» به چه معناست؟",
+            optionA = "افسانه",
+            optionB = "آسمان",
+            optionC = "گلستان",
+            optionD = "ستاره",
+            correctIndex = 0,
+            explanationFa = "در ص ۵۸ و ص ۱۰۹ کتاب، owsā°ng برابر «افسانه» است.",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "song_emamun",
+            questionFa = "مصرع پایانی ترانه «دین پدر و مادر» چه مفهومی دارد؟",
+            optionA = "آرزوی سفر دور",
+            optionB = "دلبستگی به دین پدر و مادرمان",
+            optionC = "دعوت به جشن عروسی",
+            optionD = "توصیف فصل بهار",
+            correctIndex = 1,
+            explanationFa = "در متن خوری آمده: xōbamune dine pi o māyamun (خوبمان است دین پدر و مادرمان).",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "song_peste",
+            questionFa = "شاعر در ابتدای ترانه به کجا رفت و چه دید؟",
+            optionA = "به کنار رودخانه و ماهی",
+            optionB = "به باغ پسته و غزال نشسته",
+            optionC = "به کوهستان و کبک",
+            optionD = "به بازار و کلاه‌فروش",
+            correctIndex = 1,
+            explanationFa = "آغاز ترانه: raftām be bāɣe pesse / dida~ ɣezāl nešesse.",
+        ),
+        StoryComprehensionQuestionEntity(
             storyId = "short_oasis_morning",
             questionFa = "واژه خوری «kamun mortezā ali» در این داستان چه معنایی دارد؟",
             optionA = "ابر بارانی",
@@ -777,6 +897,46 @@ pelām debi a tāhān hidā. safāya bebar!""",
             optionD = "کلاه پشمی",
             correctIndex = 1,
             explanationFa = "در صفحه ۴۴ واژه‌نامه آمده: kolow gārāmi کلاه بافته از برگ درخت خرما.",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "short_home_evening",
+            questionFa = "جمله «čero dageren» چه معنایی دارد؟",
+            optionA = "در را ببند",
+            optionB = "چراغ را روشن کن",
+            optionC = "نان بیاور",
+            optionD = "بخواب",
+            correctIndex = 1,
+            explanationFa = "در ص ۳۸ کتاب: čero dageren (چراغ را روشن کن) و čero hekož (چراغ را خاموش کن).",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "short_farm_harvest",
+            questionFa = "واژه خوری «tīvār» در بخش دروگری به چه معناست؟",
+            optionA = "داس",
+            optionB = "جوال",
+            optionC = "بیل",
+            optionD = "خرمن",
+            correctIndex = 1,
+            explanationFa = "در ص ۱۸ و ۱۹ کتاب: ye tīvār gānom یعنی «یک جوال گندم».",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "short_bread_kitchen",
+            questionFa = "عبارت «mo sēr hebiāhām» چه معنایی دارد؟",
+            optionA = "من گرسنه هستم",
+            optionB = "من سیر شده‌ام",
+            optionC = "من تشنه هستم",
+            optionD = "من ناشتا هستم",
+            correctIndex = 1,
+            explanationFa = "در پایین صفحه ۴۰ کتاب: mo sēr hebiāhām یعنی «من سیر شده‌ام».",
+        ),
+        StoryComprehensionQuestionEntity(
+            storyId = "short_camels_animals",
+            questionFa = "واژه «nāzu» در داستان و ص ۱۱ کتاب نام چه حیوانی است؟",
+            optionA = "گربه",
+            optionB = "اسب",
+            optionC = "سگ",
+            optionD = "بز",
+            correctIndex = 0,
+            explanationFa = "در ص ۱۱ کتاب: nāzu māyā (گربه ماده) و nāzu nār (گربه نر).",
         ),
     )
 }

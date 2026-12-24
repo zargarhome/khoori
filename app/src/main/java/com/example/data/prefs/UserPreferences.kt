@@ -34,6 +34,7 @@ data class UserSettings(
     val lastCloudSyncTimestamp: Long = 0L,
     val autoSyncOnLaunch: Boolean = true,
     val recentSearches: List<String> = emptyList(),
+    val completedInteractiveStoryIds: Set<String> = emptySet(),
 )
 
 class UserPreferences(private val context: Context) {
@@ -56,6 +57,7 @@ class UserPreferences(private val context: Context) {
         val LAST_CLOUD_SYNC_TS = longPreferencesKey("last_cloud_sync_ts")
         val AUTO_SYNC_ON_LAUNCH = booleanPreferencesKey("auto_sync_on_launch")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        val COMPLETED_INTERACTIVE_STORIES = stringPreferencesKey("completed_interactive_stories")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -81,6 +83,12 @@ class UserPreferences(private val context: Context) {
                 ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
                 ?: emptyList(),
+            completedInteractiveStoryIds = prefs[Keys.COMPLETED_INTERACTIVE_STORIES]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet(),
         )
     }
 
@@ -148,6 +156,21 @@ class UserPreferences(private val context: Context) {
 
     suspend fun clearRecentSearches() {
         context.dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
+    }
+
+    suspend fun markInteractiveStoryCompleted(storyId: String) {
+        val clean = storyId.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.COMPLETED_INTERACTIVE_STORIES]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            current.add(clean)
+            prefs[Keys.COMPLETED_INTERACTIVE_STORIES] = current.joinToString(",")
+        }
     }
 
     suspend fun recordDailyPractice() {

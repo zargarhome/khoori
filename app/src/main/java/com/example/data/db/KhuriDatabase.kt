@@ -59,11 +59,27 @@ abstract class KhuriDatabase : RoomDatabase() {
                     dao.insertWords(missing)
                 }
             }
+            val allSeedStories = SeedStories.allStories() + SeedExtraContent.extraShortStories()
             if (dao.countStories() == 0) {
-                dao.insertStories(SeedStories.allStories() + SeedExtraContent.extraShortStories())
+                dao.insertStories(allSeedStories)
+            } else {
+                val existingStoryIds = dao.getAllStoriesSnapshot().map { it.id }.toSet()
+                val missingStories = allSeedStories.filter { it.id !in existingStoryIds }
+                if (missingStories.isNotEmpty()) {
+                    dao.insertStories(missingStories)
+                }
             }
+            val allSeedQuestions = SeedExtraContent.storyQuestions()
             if (dao.countStoryQuestions() == 0) {
-                dao.insertStoryQuestions(SeedExtraContent.storyQuestions())
+                dao.insertStoryQuestions(allSeedQuestions)
+            } else {
+                val existingQKeys = dao.getAllStoryQuestionsSnapshot()
+                    .map { "${it.storyId}::${it.questionFa.trim()}" }
+                    .toSet()
+                val missingQuestions = allSeedQuestions.filter { "${it.storyId}::${it.questionFa.trim()}" !in existingQKeys }
+                if (missingQuestions.isNotEmpty()) {
+                    dao.insertStoryQuestions(missingQuestions)
+                }
             }
         }
     }

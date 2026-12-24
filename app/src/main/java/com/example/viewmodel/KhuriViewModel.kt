@@ -493,8 +493,20 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playCustomKey(key: String, persianText: String, latinText: String) {
-        audioPlayer.speakReference(key, persianText, latinText, slow = false)
+    fun playCustomKey(key: String, persianText: String, latinText: String, slow: Boolean = false) {
+        audioPlayer.speakReference(key, persianText, latinText, slow = slow)
+    }
+
+    fun playStoryLinesSequence(items: List<SequenceItem>) {
+        if (items.isEmpty()) return
+        audioPlayer.playSequence(items, gapMs = 550L)
+    }
+
+    fun markInteractiveStoryCompleted(storyId: String) {
+        viewModelScope.launch {
+            prefs.markInteractiveStoryCompleted(storyId)
+            prefs.recordDailyPractice()
+        }
     }
 
     fun playUserRecording(word: VocabWordEntity) {
