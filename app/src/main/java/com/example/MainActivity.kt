@@ -110,7 +110,8 @@ private fun KhuriAppRoot(
     openPracticeInitially: Boolean,
 ) {
     val allWords by viewModel.allWords.collectAsStateWithLifecycle()
-    val filteredWords by viewModel.filteredWords.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val categoryCounts by viewModel.categoryCounts.collectAsStateWithLifecycle()
     val allStories by viewModel.allStories.collectAsStateWithLifecycle()
     val allStoryQuestions by viewModel.allStoryQuestions.collectAsStateWithLifecycle()
     val allVoiceTakes by viewModel.allVoiceTakes.collectAsStateWithLifecycle()
@@ -128,6 +129,9 @@ private fun KhuriAppRoot(
     val syncStatus by viewModel.syncStatus.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchScope by viewModel.searchScope.collectAsStateWithLifecycle()
+    val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
+    val partOfSpeechFilter by viewModel.partOfSpeechFilter.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val onlyFavorites by viewModel.onlyFavorites.collectAsStateWithLifecycle()
     val onlyRecorded by viewModel.onlyRecorded.collectAsStateWithLifecycle()
@@ -142,6 +146,7 @@ private fun KhuriAppRoot(
     var selectedStoryId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var showAudioStudio by remember { mutableStateOf(false) }
+    var audioStudioWordId by remember { mutableStateOf<Long?>(null) }
     var showAdminPanel by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -240,14 +245,21 @@ private fun KhuriAppRoot(
                         voiceTakes = allVoiceTakes,
                         playbackState = playbackState,
                         recordingState = recordingState,
-                        onBack = { showAudioStudio = false },
+                        initialWordId = audioStudioWordId,
+                        onBack = {
+                            viewModel.stopAudio()
+                            showAudioStudio = false
+                            audioStudioWordId = null
+                        },
                         onSetSpeed = { viewModel.setPlaybackSpeed(it) },
                         onToggleLoop = { viewModel.toggleLooping() },
                         onPlayReference = { viewModel.playWordReference(it) },
-                        onCompare = { w, path -> viewModel.compareReferenceAndUser(w, path) },
+                        onPlayUserRecording = { viewModel.playUserRecording(it) },
+                        onCompare = { w, path, refFirst, gapMs -> viewModel.compareReferenceAndUser(w, path, refFirst, gapMs) },
                         onStopAudio = { viewModel.stopAudio() },
                         onStartRecording = { viewModel.startRecordingForWord(it) },
                         onStopRecording = { id, lbl, asRef -> viewModel.stopRecordingAndSave(id, lbl, asRef) },
+                        onCancelRecording = { viewModel.cancelRecording() },
                         onImportAudio = { id, uri, lbl, asRef -> viewModel.importAudioFile(id, uri, lbl, asRef) },
                         onPlayTake = { viewModel.playVoiceTake(it) },
                         onSetAsReference = { viewModel.setVoiceTakeAsReference(it) },
@@ -303,13 +315,15 @@ private fun KhuriAppRoot(
                             onAttachImage = { id, uri -> viewModel.attachWordImage(id, uri) },
                             onRemoveImage = { viewModel.removeWordImage(it) },
                             onPlayReference = { w, slow -> viewModel.playWordReference(w, slow) },
+                            onPlayUserRecording = { viewModel.playUserRecording(it) },
                             onPlayTake = { viewModel.playVoiceTake(it) },
-                            onCompare = { w, path -> viewModel.compareReferenceAndUser(w, path) },
+                            onCompare = { w, path, refFirst, gapMs -> viewModel.compareReferenceAndUser(w, path, refFirst, gapMs) },
                             onSetSpeed = { viewModel.setPlaybackSpeed(it) },
                             onToggleLoop = { viewModel.toggleLooping() },
                             onStopAudio = { viewModel.stopAudio() },
                             onStartRecording = { viewModel.startRecordingForWord(it) },
                             onStopRecording = { id, lbl, asRef -> viewModel.stopRecordingAndSave(id, lbl, asRef) },
+                            onCancelRecording = { viewModel.cancelRecording() },
                             onSetTakeAsReference = { viewModel.setVoiceTakeAsReference(it) },
                             onDeleteTake = { viewModel.deleteVoiceTake(it) },
                             onImportAudio = { id, uri, lbl, asRef -> viewModel.importAudioFile(id, uri, lbl, asRef) },
@@ -317,6 +331,11 @@ private fun KhuriAppRoot(
                                 detailWordId = null
                                 selectedStoryId = storyId
                                 currentTab = TopTab.STORIES
+                            },
+                            onOpenInAudioStudio = { wid ->
+                                detailWordId = null
+                                audioStudioWordId = wid
+                                showAudioStudio = true
                             },
                             onNotify = { viewModel.notifyMessage(it) },
                         )
@@ -356,9 +375,15 @@ private fun KhuriAppRoot(
 
                 currentTab == TopTab.LEXICON -> {
                     LexiconScreen(
-                        words = filteredWords,
+                        results = searchResults,
+                        totalWordsCount = allWords.size,
+                        categoryCounts = categoryCounts,
                         stories = allStories,
                         searchQuery = searchQuery,
+                        searchScope = searchScope,
+                        sortOrder = sortOrder,
+                        partOfSpeechFilter = partOfSpeechFilter,
+                        recentSearches = settings.recentSearches,
                         selectedCategory = selectedCategory,
                         onlyFavorites = onlyFavorites,
                         onlyRecorded = onlyRecorded,
@@ -366,11 +391,17 @@ private fun KhuriAppRoot(
                         onlyPending = onlyPending,
                         playbackState = playbackState,
                         onSearchChange = { viewModel.setSearchQuery(it) },
+                        onSearchCommit = { viewModel.commitSearchQuery(it) },
+                        onClearRecentSearches = { viewModel.clearRecentSearches() },
+                        onSelectScope = { viewModel.selectSearchScope(it) },
+                        onSelectSort = { viewModel.selectSortOrder(it) },
+                        onSelectPartOfSpeech = { viewModel.selectPartOfSpeechFilter(it) },
                         onSelectCategory = { viewModel.selectCategory(it) },
                         onToggleFavorites = { viewModel.toggleFavoritesFilter() },
                         onToggleRecorded = { viewModel.toggleRecordedFilter() },
                         onToggleDifficult = { viewModel.toggleDifficultFilter() },
                         onTogglePending = { viewModel.togglePendingFilter() },
+                        onResetFilters = { viewModel.resetDictionaryFilters() },
                         onPlayWord = { viewModel.playWordReference(it) },
                         onOpenWord = { detailWordId = it },
                         onAddWord = { viewModel.saveWord(it, markPending = true) },

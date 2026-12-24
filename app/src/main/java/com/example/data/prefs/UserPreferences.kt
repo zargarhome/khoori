@@ -32,6 +32,7 @@ data class UserSettings(
     val cpanelEmail: String = "",
     val lastCloudSyncTimestamp: Long = 0L,
     val autoSyncOnLaunch: Boolean = true,
+    val recentSearches: List<String> = emptyList(),
 )
 
 class UserPreferences(private val context: Context) {
@@ -52,6 +53,7 @@ class UserPreferences(private val context: Context) {
         val CPANEL_EMAIL = stringPreferencesKey("cpanel_email")
         val LAST_CLOUD_SYNC_TS = longPreferencesKey("last_cloud_sync_ts")
         val AUTO_SYNC_ON_LAUNCH = booleanPreferencesKey("auto_sync_on_launch")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -71,6 +73,11 @@ class UserPreferences(private val context: Context) {
             cpanelEmail = prefs[Keys.CPANEL_EMAIL] ?: "",
             lastCloudSyncTimestamp = prefs[Keys.LAST_CLOUD_SYNC_TS] ?: 0L,
             autoSyncOnLaunch = prefs[Keys.AUTO_SYNC_ON_LAUNCH] ?: true,
+            recentSearches = prefs[Keys.RECENT_SEARCHES]
+                ?.split("\u001F")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList(),
         )
     }
 
@@ -107,6 +114,24 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setLastCloudSyncTimestamp(ts: Long) {
         context.dataStore.edit { it[Keys.LAST_CLOUD_SYNC_TS] = ts }
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES]
+                ?.split("\u001F")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+                ?: emptyList()
+            val updated = (listOf(clean) + current).take(10)
+            prefs[Keys.RECENT_SEARCHES] = updated.joinToString("\u001F")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
     }
 
     suspend fun recordDailyPractice() {

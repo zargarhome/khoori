@@ -49,8 +49,15 @@ abstract class KhuriDatabase : RoomDatabase() {
         }
 
         suspend fun ensureSeeded(dao: KhuriDao) {
+            val allSeedWords = SeedVocabulary.allWords() + SeedExtraContent.extraWords()
             if (dao.countWords() == 0) {
-                dao.insertWords(SeedVocabulary.allWords() + SeedExtraContent.extraWords())
+                dao.insertWords(allSeedWords)
+            } else {
+                val existingKeys = dao.getAllWordsSnapshot().map { it.khuriLatin.trim().lowercase() }.toSet()
+                val missing = allSeedWords.filter { it.khuriLatin.trim().lowercase() !in existingKeys }
+                if (missing.isNotEmpty()) {
+                    dao.insertWords(missing)
+                }
             }
             if (dao.countStories() == 0) {
                 dao.insertStories(SeedStories.allStories() + SeedExtraContent.extraShortStories())

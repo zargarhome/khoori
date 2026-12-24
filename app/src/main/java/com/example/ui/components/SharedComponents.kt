@@ -272,6 +272,10 @@ fun VocabWordRowCard(
     onWordClick: () -> Unit,
     onPlayClick: () -> Unit,
     modifier: Modifier = Modifier,
+    matchedFieldFa: String? = null,
+    isFuzzyMatch: Boolean = false,
+    highlightQuery: String = "",
+    onQuickPreviewClick: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier
@@ -281,8 +285,15 @@ fun VocabWordRowCard(
             .testTag("word_card_${word.id}"),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (matchedFieldFa != null) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        tonalElevation = if (matchedFieldFa != null) 2.dp else 1.dp,
     ) {
         Row(
             modifier = Modifier
@@ -310,7 +321,12 @@ fun VocabWordRowCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = word.khuriScript,
+                        text = buildHighlightedText(
+                            text = word.khuriScript,
+                            query = highlightQuery,
+                            highlightBg = MaterialTheme.colorScheme.primaryContainer,
+                            highlightFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -320,12 +336,48 @@ fun VocabWordRowCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = word.persianMeaning,
+                    text = buildHighlightedText(
+                        text = word.persianMeaning,
+                        query = highlightQuery,
+                        highlightBg = MaterialTheme.colorScheme.secondaryContainer,
+                        highlightFg = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (matchedFieldFa != null) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SmallStatusPill(
+                            text = "تطابق: $matchedFieldFa",
+                            containerColor = if (isFuzzyMatch) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                            },
+                            contentColor = if (isFuzzyMatch) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                        )
+                        if (matchedFieldFa.contains("مثال") && word.exampleKhuri.isNotBlank()) {
+                            Text(
+                                text = word.examplePersian.ifBlank { word.exampleKhuri },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -337,6 +389,13 @@ fun VocabWordRowCard(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (word.pdfReference.isNotBlank()) {
+                        SmallStatusPill(
+                            text = word.pdfReference,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
                     if (word.isDifficult) {
                         SmallStatusPill(
                             text = "دشوار",
@@ -378,7 +437,19 @@ fun VocabWordRowCard(
                     }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            if (onQuickPreviewClick != null) {
+                IconButton(
+                    onClick = onQuickPreviewClick,
+                    modifier = Modifier.testTag("quick_preview_${word.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MenuBook,
+                        contentDescription = "پیش‌نمایش سریع ${word.khuriScript}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             IconButton(
                 onClick = onPlayClick,
                 modifier = Modifier
@@ -397,6 +468,35 @@ fun VocabWordRowCard(
                     modifier = Modifier.size(22.dp),
                 )
             }
+        }
+    }
+}
+
+private fun buildHighlightedText(
+    text: String,
+    query: String,
+    highlightBg: Color,
+    highlightFg: Color,
+): androidx.compose.ui.text.AnnotatedString {
+    val cleanQuery = query.trim()
+    if (cleanQuery.length < 2) return androidx.compose.ui.text.AnnotatedString(text)
+    val lowerText = text.lowercase()
+    val lowerQuery = cleanQuery.lowercase()
+    val idx = lowerText.indexOf(lowerQuery)
+    if (idx < 0) return androidx.compose.ui.text.AnnotatedString(text)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(text.substring(0, idx))
+        pushStyle(
+            androidx.compose.ui.text.SpanStyle(
+                background = highlightBg,
+                color = highlightFg,
+                fontWeight = FontWeight.Bold,
+            )
+        )
+        append(text.substring(idx, (idx + cleanQuery.length).coerceAtMost(text.length)))
+        pop()
+        if (idx + cleanQuery.length < text.length) {
+            append(text.substring(idx + cleanQuery.length))
         }
     }
 }

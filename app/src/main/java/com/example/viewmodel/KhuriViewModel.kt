@@ -24,6 +24,10 @@ import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserSettings
 import com.example.data.repository.KhuriRepository
 import com.example.data.repository.ReviewQuality
+import com.example.data.search.DictionarySearchResult
+import com.example.data.search.DictionarySearchScope
+import com.example.data.search.DictionarySortOrder
+import com.example.data.search.SmartSearchEngine
 import com.example.data.seed.SeedGrammar
 import com.example.notifications.DailyReminderScheduler
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -99,6 +103,15 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
     private val _onlyPending = MutableStateFlow(false)
     val onlyPending: StateFlow<Boolean> = _onlyPending.asStateFlow()
 
+    private val _searchScope = MutableStateFlow(DictionarySearchScope.ALL)
+    val searchScope: StateFlow<DictionarySearchScope> = _searchScope.asStateFlow()
+
+    private val _sortOrder = MutableStateFlow(DictionarySortOrder.RELEVANCE)
+    val sortOrder: StateFlow<DictionarySortOrder> = _sortOrder.asStateFlow()
+
+    private val _partOfSpeechFilter = MutableStateFlow("همه")
+    val partOfSpeechFilter: StateFlow<String> = _partOfSpeechFilter.asStateFlow()
+
     private val _quizSession = MutableStateFlow(QuizSessionState())
     val quizSession: StateFlow<QuizSessionState> = _quizSession.asStateFlow()
 
@@ -155,10 +168,13 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SyncStatus())
 
-    val filteredWords: StateFlow<List<VocabWordEntity>> = combine(
+    val searchResults: StateFlow<List<DictionarySearchResult>> = combine(
         allWords,
         _searchQuery,
+        _searchScope,
+        _sortOrder,
         _selectedCategory,
+        _partOfSpeechFilter,
         _onlyFavorites,
         _onlyRecorded,
         _onlyDifficult,
@@ -166,30 +182,44 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         val words = arr[0] as List<VocabWordEntity>
-        val query = (arr[1] as String).trim().lowercase()
-        val cat = arr[2] as WordCategory
-        val favOnly = arr[3] as Boolean
-        val recOnly = arr[4] as Boolean
-        val diffOnly = arr[5] as Boolean
-        val pendingOnly = arr[6] as Boolean
+        val query = arr[1] as String
+        val scope = arr[2] as DictionarySearchScope
+        val sort = arr[3] as DictionarySortOrder
+        val cat = arr[4] as WordCategory
+        val pos = arr[5] as String
+        val favOnly = arr[6] as Boolean
+        val recOnly = arr[7] as Boolean
+        val diffOnly = arr[8] as Boolean
+        val pendingOnly = arr[9] as Boolean
 
-        words.filter { w ->
-            val matchCat = cat == WordCategory.ALL || w.categoryId == cat.id
-            val matchFav = !favOnly || w.isFavorite
-            val matchRec = !recOnly || !w.userAudioPath.isNullOrBlank() || !w.referenceAudioPath.isNullOrBlank()
-            val matchDiff = !diffOnly || w.isDifficult
-            val matchPending = !pendingOnly || w.isPendingApproval
-            val matchQuery = query.isEmpty() ||
-                w.khuriScript.lowercase().contains(query) ||
-                w.khuriLatin.lowercase().contains(query) ||
-                w.persianMeaning.lowercase().contains(query) ||
-                w.partOfSpeech.lowercase().contains(query) ||
-                w.notes.lowercase().contains(query) ||
-                w.exampleKhuri.lowercase().contains(query) ||
-                w.examplePersian.lowercase().contains(query)
-            matchCat && matchFav && matchRec && matchDiff && matchPending && matchQuery
-        }
+        SmartSearchEngine.searchAndSort(
+            words = words,
+            rawQuery = query,
+            scope = scope,
+            sortOrder = sort,
+            category = cat,
+            partOfSpeechFilter = pos,
+            onlyFavorites = favOnly,
+            onlyRecorded = recOnly,
+            onlyDifficult = diffOnly,
+            onlyPending = pendingOnly,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val filteredWords: StateFlow<List<VocabWordEntity>> = combine(searchResults, _searchQuery) { results, _ ->
+        results.map { it.word }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val categoryCounts: StateFlow<Map<WordCategory, Int>> = combine(allWords, _searchQuery) { words, _ ->
+        buildMap {
+            put(WordCategory.ALL, words.size)
+            for (cat in WordCategory.entries) {
+                if (cat != WordCategory.ALL) {
+                    put(cat, words.count { it.categoryId == cat.id })
+                }
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val flashcardDeck: StateFlow<List<VocabWordEntity>> = combine(
         allWords,
@@ -300,13 +330,37 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Filters
+    // Filters & Smart Search
     fun setSearchQuery(query: String) { _searchQuery.value = query }
+    fun commitSearchQuery(query: String) {
+        val clean = query.trim()
+        _searchQuery.value = clean
+        if (clean.length >= 2) {
+            viewModelScope.launch { prefs.addRecentSearch(clean) }
+        }
+    }
+    fun clearRecentSearches() {
+        viewModelScope.launch { prefs.clearRecentSearches() }
+    }
+    fun selectSearchScope(scope: DictionarySearchScope) { _searchScope.value = scope }
+    fun selectSortOrder(order: DictionarySortOrder) { _sortOrder.value = order }
+    fun selectPartOfSpeechFilter(pos: String) { _partOfSpeechFilter.value = pos }
     fun selectCategory(category: WordCategory) { _selectedCategory.value = category }
     fun toggleFavoritesFilter() { _onlyFavorites.value = !_onlyFavorites.value }
     fun toggleRecordedFilter() { _onlyRecorded.value = !_onlyRecorded.value }
     fun toggleDifficultFilter() { _onlyDifficult.value = !_onlyDifficult.value }
     fun togglePendingFilter() { _onlyPending.value = !_onlyPending.value }
+    fun resetDictionaryFilters() {
+        _searchQuery.value = ""
+        _searchScope.value = DictionarySearchScope.ALL
+        _sortOrder.value = DictionarySortOrder.RELEVANCE
+        _selectedCategory.value = WordCategory.ALL
+        _partOfSpeechFilter.value = "همه"
+        _onlyFavorites.value = false
+        _onlyRecorded.value = false
+        _onlyDifficult.value = false
+        _onlyPending.value = false
+    }
 
     // Word CRUD & Admin
     fun saveWord(word: VocabWordEntity, markPending: Boolean = false, onSaved: (Long) -> Unit = {}) {
@@ -443,18 +497,24 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         audioPlayer.playRecording("take_${take.id}", take.filePath)
     }
 
-    fun compareReferenceAndUser(word: VocabWordEntity, userTakePath: String? = word.userAudioPath) {
+    fun compareReferenceAndUser(
+        word: VocabWordEntity,
+        userTakePath: String? = word.userAudioPath,
+        referenceFirst: Boolean = true,
+        gapMs: Long = 450L,
+    ) {
         val userPath = userTakePath ?: run {
             _snackbarMessages.tryEmit("ابتدا یک تلفظ ضبط یا وارد کنید.")
             return
         }
-        val first: SequenceItem = if (!word.referenceAudioPath.isNullOrBlank()) {
-            SequenceItem.Recording("cmp_ref_${word.id}", word.referenceAudioPath, "پخش تلفظ مرجع گویشور")
+        val refItem: SequenceItem = if (!word.referenceAudioPath.isNullOrBlank()) {
+            SequenceItem.Recording("cmp_ref_${word.id}", word.referenceAudioPath, "تلفظ مرجع گویشور بومی")
         } else {
-            SequenceItem.Tts("cmp_tts_${word.id}", word.khuriScript, word.khuriLatin, "پخش نمونه ماشینی (موقت)")
+            SequenceItem.Tts("cmp_tts_${word.id}", word.khuriScript, word.khuriLatin, "نمونه موقت ماشینی (TTS)")
         }
-        val second = SequenceItem.Recording("cmp_usr_${word.id}", userPath, "پخش تلفظ شما")
-        audioPlayer.playSequence(listOf(first, second))
+        val userItem = SequenceItem.Recording("cmp_usr_${word.id}", userPath, "تلفظ ضبط‌شده شما")
+        val seq = if (referenceFirst) listOf(refItem, userItem) else listOf(userItem, refItem)
+        audioPlayer.playSequence(seq, gapMs = gapMs)
     }
 
     fun stopAudio() { audioPlayer.stopPlayback() }
@@ -462,6 +522,11 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
     fun startRecordingForWord(wordId: Long) {
         audioPlayer.stopPlayback()
         voiceRecorder.startRecording(wordId)
+    }
+
+    fun cancelRecording() {
+        voiceRecorder.cancelRecording()
+        _snackbarMessages.tryEmit("ضبط لغو شد.")
     }
 
     fun stopRecordingAndSave(

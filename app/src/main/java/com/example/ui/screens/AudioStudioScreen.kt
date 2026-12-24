@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CompareArrows
@@ -29,34 +29,30 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -67,7 +63,10 @@ import com.example.audio.AudioPlaybackState
 import com.example.audio.RecordingState
 import com.example.data.model.VocabWordEntity
 import com.example.data.model.VoiceTakeEntity
+import com.example.ui.components.AudioComparisonDeck
+import com.example.ui.components.LiveRecordingPanel
 import com.example.ui.components.PhoneticPill
+import com.example.ui.components.SearchableWordPickerDialog
 import com.example.ui.components.SmallStatusPill
 import com.example.ui.theme.SuccessJade
 
@@ -78,14 +77,17 @@ fun AudioStudioScreen(
     voiceTakes: List<VoiceTakeEntity>,
     playbackState: AudioPlaybackState,
     recordingState: RecordingState,
+    initialWordId: Long? = null,
     onBack: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     onToggleLoop: () -> Unit,
     onPlayReference: (VocabWordEntity) -> Unit,
-    onCompare: (VocabWordEntity, String?) -> Unit,
+    onPlayUserRecording: (VocabWordEntity) -> Unit,
+    onCompare: (VocabWordEntity, String?, Boolean, Long) -> Unit,
     onStopAudio: () -> Unit,
     onStartRecording: (Long) -> Unit,
     onStopRecording: (Long, String, Boolean) -> Unit,
+    onCancelRecording: () -> Unit,
     onImportAudio: (Long, Uri, String, Boolean) -> Unit,
     onPlayTake: (VoiceTakeEntity) -> Unit,
     onSetAsReference: (VoiceTakeEntity) -> Unit,
@@ -95,13 +97,19 @@ fun AudioStudioScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
-    var selectedWordId by remember(words) { mutableStateOf(words.firstOrNull()?.id ?: 0L) }
+    var selectedWordId by remember(initialWordId) { mutableStateOf(initialWordId ?: words.firstOrNull()?.id ?: 0L) }
     val selectedWord = words.firstOrNull { it.id == selectedWordId } ?: words.firstOrNull()
-    var wordDropdownOpen by remember { mutableStateOf(false) }
+    var showWordPicker by remember { mutableStateOf(false) }
     var importAsReference by remember { mutableStateOf(false) }
+    var pauseGapMs by remember { mutableLongStateOf(400L) }
+    var selectedCompareTakeId by remember(selectedWord?.id) { mutableStateOf<Long?>(null) }
 
     val takesForWord = remember(voiceTakes, selectedWord?.id) {
         if (selectedWord == null) emptyList() else voiceTakes.filter { it.wordId == selectedWord.id }
+    }
+    val selectedUserTake = remember(takesForWord, selectedCompareTakeId) {
+        takesForWord.firstOrNull { !it.isReference && it.id == selectedCompareTakeId }
+            ?: takesForWord.firstOrNull { !it.isReference }
     }
 
     val micLauncher = rememberLauncherForActivityResult(
@@ -164,7 +172,7 @@ fun AudioStudioScreen(
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
-                            text = "تلفظ ماشینی (TTS) هرگز جایگزین صدای واقعی گویشور خوری نمی‌شود. فایل‌های MP3، WAV یا M4A گویشور بومی را وارد کنید و به‌عنوان «تلفظ مرجع» علامت بزنید تا تمرین مقایسه دقیق‌تر شود.",
+                            text = "تلفظ ماشینی (TTS) هرگز جایگزین صدای واقعی گویشور خوری نمی‌شود. فایل‌های MP3، WAV یا M4A گویشور بومی را وارد کنید و به‌عنوان «تلفظ مرجع» علامت بزنید تا مقایسه موج صدا و زمان‌بندی دقیق‌تر شود.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -172,212 +180,185 @@ fun AudioStudioScreen(
                 }
             }
 
-            // Word picker
+            // Searchable Word Selector Card (covers all dictionary words)
             item {
-                ExposedDropdownMenuBox(
-                    expanded = wordDropdownOpen,
-                    onExpandedChange = { wordDropdownOpen = it },
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.large)
+                        .clickable { showWordPicker = true }
+                        .testTag("studio_word_picker"),
                 ) {
-                    OutlinedTextField(
-                        value = selectedWord?.let { "${it.khuriScript} — ${it.persianMeaning}" } ?: "واژه‌ای موجود نیست",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("انتخاب واژه برای تمرین و ضبط") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = wordDropdownOpen) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth().testTag("studio_word_picker"),
-                    )
-                    ExposedDropdownMenu(
-                        expanded = wordDropdownOpen,
-                        onDismissRequest = { wordDropdownOpen = false },
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        words.take(40).forEach { w ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text("${w.khuriScript} (${w.khuriLatin}) — ${w.persianMeaning}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                onClick = {
-                                    selectedWordId = w.id
-                                    wordDropdownOpen = false
-                                },
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "جست‌وجو و تغییر واژه",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "واژه انتخاب‌شده (${words.size} واژه در دسترس)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (selectedWord != null) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = selectedWord.khuriScript,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                    PhoneticPill(text = selectedWord.khuriLatin)
+                                }
+                                Text(
+                                    text = selectedWord.persianMeaning,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text("واژه‌ای موجود نیست", style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
+                        SmallStatusPill(
+                            text = "تغییر واژه",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
                     }
                 }
             }
 
             if (selectedWord != null) {
-                // Active Word Card + Playback Speed & Repeat
+                // Playback Speed Row
                 item {
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        tonalElevation = 2.dp,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column {
-                                    Text(
-                                        text = selectedWord.khuriScript,
-                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    PhoneticPill(text = selectedWord.khuriLatin)
-                                }
-                                SmallStatusPill(
-                                    text = if (!selectedWord.referenceAudioPath.isNullOrBlank()) "دارای مرجع بومی" else "نمونه موقت TTS",
-                                    containerColor = if (!selectedWord.referenceAudioPath.isNullOrBlank())
-                                        SuccessJade.copy(alpha = 0.16f) else MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = if (!selectedWord.referenceAudioPath.isNullOrBlank())
-                                        SuccessJade else MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            }
-                            Text(
-                                text = selectedWord.persianMeaning,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                        Text("سرعت پخش:", style = MaterialTheme.typography.labelLarge)
+                        listOf(0.75f to "۰.۷۵×", 1.0f to "۱×", 1.25f to "۱.۲۵×").forEach { (spd, label) ->
+                            FilterChip(
+                                selected = playbackState.playbackSpeed == spd,
+                                onClick = { onSetSpeed(spd) },
+                                label = { Text(label) },
                             )
-                            if (playbackState.sequenceLabel != null) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(10.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        Text(playbackState.sequenceLabel, style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
-                            }
-
-                            // Speed & Repeat controls
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("سرعت:", style = MaterialTheme.typography.labelLarge)
-                                listOf(0.75f to "۰.۷۵×", 1.0f to "۱×", 1.25f to "۱.۲۵×").forEach { (spd, label) ->
-                                    FilterChip(
-                                        selected = playbackState.playbackSpeed == spd,
-                                        onClick = { onSetSpeed(spd) },
-                                        label = { Text(label) },
-                                    )
-                                }
-                                Spacer(modifier = Modifier.weight(1f))
-                                FilterChip(
-                                    selected = playbackState.isLooping,
-                                    onClick = onToggleLoop,
-                                    leadingIcon = { Icon(Icons.Filled.Repeat, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text("تکرار") },
-                                )
-                            }
-
-                            // Action buttons
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Button(
-                                    onClick = { onPlayReference(selectedWord) },
-                                    modifier = Modifier.weight(1f).testTag("studio_play_ref"),
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("پخش مرجع")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val latestUserTake = takesForWord.firstOrNull { !it.isReference }?.filePath
-                                            ?: selectedWord.userAudioPath
-                                        onCompare(selectedWord, latestUserTake)
-                                    },
-                                    modifier = Modifier.weight(1f).testTag("studio_compare_seq"),
-                                ) {
-                                    Icon(Icons.Filled.CompareArrows, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("مقایسه پیاپی")
-                                }
-                            }
-                            if (playbackState.isPlaying) {
-                                OutlinedButton(
-                                    onClick = onStopAudio,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(Icons.Filled.Stop, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("توقف پخش")
-                                }
-                            }
                         }
+                        Spacer(modifier = Modifier.weight(1f))
+                        SmallStatusPill(
+                            text = if (!selectedWord.referenceAudioPath.isNullOrBlank()) "مرجع بومی" else "نمونه موقت TTS",
+                            containerColor = if (!selectedWord.referenceAudioPath.isNullOrBlank())
+                                SuccessJade.copy(alpha = 0.16f) else MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = if (!selectedWord.referenceAudioPath.isNullOrBlank())
+                                SuccessJade else MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
                     }
                 }
 
-                // Record & Import Controls
+                // Studio A/B Comparison Deck
+                item {
+                    AudioComparisonDeck(
+                        word = selectedWord,
+                        selectedUserTake = selectedUserTake,
+                        playbackState = playbackState,
+                        pauseGapMs = pauseGapMs,
+                        onSelectPauseGap = { pauseGapMs = it },
+                        onToggleLoop = onToggleLoop,
+                        onPlayReference = { onPlayReference(selectedWord) },
+                        onPlayUserTake = {
+                            if (selectedUserTake != null) {
+                                onPlayTake(selectedUserTake)
+                            } else {
+                                onPlayUserRecording(selectedWord)
+                            }
+                        },
+                        onCompareSeq = { refFirst ->
+                            val targetPath = selectedUserTake?.filePath ?: selectedWord.userAudioPath
+                            onCompare(selectedWord, targetPath, refFirst, pauseGapMs)
+                        },
+                        onStopAudio = onStopAudio,
+                    )
+                }
+
+                // Live Recording Panel or Record / Import Controls
                 item {
                     val isRecordingThis = recordingState.isRecording && recordingState.activeWordId == selectedWord.id
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                    if (isRecordingThis) {
+                        LiveRecordingPanel(
+                            recordingState = recordingState,
+                            onStopAndSave = {
+                                onStopRecording(selectedWord.id, "ضبط کاربر (${takesForWord.size + 1})", false)
+                            },
+                            onCancel = onCancelRecording,
+                        )
+                    } else {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("ضبط یا افزودن فایل صوتی جدید", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(
-                                    onClick = {
-                                        if (isRecordingThis) {
-                                            onStopRecording(selectedWord.id, "ضبط کاربر (${takesForWord.size + 1})", false)
-                                        } else {
-                                            val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "ضبط یا افزودن فایل صوتی جدید",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = {
+                                            val ok = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO,
+                                            ) == PackageManager.PERMISSION_GRANTED
                                             if (ok) onStartRecording(selectedWord.id)
                                             else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    },
-                                    colors = if (isRecordingThis) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                    else ButtonDefaults.buttonColors(),
-                                    modifier = Modifier.weight(1f).testTag("studio_record_btn"),
-                                ) {
-                                    Icon(if (isRecordingThis) Icons.Filled.Stop else Icons.Filled.Mic, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isRecordingThis) "توقف و ذخیره" else "ضبط صدای من")
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("studio_record_btn"),
+                                    ) {
+                                        Icon(Icons.Filled.Mic, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("ضبط صدای من")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            importAsReference = false
+                                            audioPicker.launch(arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/m4a", "audio/*"))
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("studio_import_user"),
+                                    ) {
+                                        Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("افزودن فایل")
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        importAsReference = false
+                                        importAsReference = true
                                         audioPicker.launch(arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/m4a", "audio/*"))
                                     },
-                                    modifier = Modifier.weight(1f).testTag("studio_import_user"),
+                                    modifier = Modifier.fillMaxWidth().testTag("studio_import_native_ref"),
                                 ) {
-                                    Icon(Icons.Filled.UploadFile, contentDescription = null)
+                                    Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("افزودن فایل")
+                                    Text("بارگذاری صدای واقعی گویشور بومی (MP3 / WAV / M4A)")
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    importAsReference = true
-                                    audioPicker.launch(arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/m4a", "audio/*"))
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("studio_import_native_ref"),
-                            ) {
-                                Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("بارگذاری صدای واقعی گویشور بومی (MP3 / WAV / M4A)")
                             }
                         }
                     }
@@ -401,45 +382,95 @@ fun AudioStudioScreen(
                     }
                 } else {
                     items(takesForWord, key = { it.id }) { take ->
+                        val isSelectedCompare = !take.isReference && selectedUserTake?.id == take.id
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surface,
+                            color = when {
+                                isSelectedCompare -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                else -> MaterialTheme.colorScheme.surface
+                            },
                             border = BorderStroke(
                                 1.dp,
-                                if (take.isReference) SuccessJade else MaterialTheme.colorScheme.outlineVariant,
+                                when {
+                                    take.isReference -> SuccessJade
+                                    isSelectedCompare -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                },
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = { onPlayTake(take) }) {
+                                IconButton(
+                                    onClick = { onPlayTake(take) },
+                                    modifier = Modifier.testTag("studio_play_take_${take.id}"),
+                                ) {
                                     Icon(
                                         imageVector = if (playbackState.activeKey == "take_${take.id}") Icons.Filled.GraphicEq else Icons.Filled.PlayArrow,
-                                        contentDescription = "پخش",
+                                        contentDescription = "پخش تلفظ",
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(take.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(
+                                        text = take.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         if (take.isReference) {
                                             SmallStatusPill("مرجع اصلی", SuccessJade.copy(alpha = 0.16f), SuccessJade)
                                         }
+                                        if (isSelectedCompare) {
+                                            SmallStatusPill(
+                                                "انتخاب در B",
+                                                MaterialTheme.colorScheme.primaryContainer,
+                                                MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
                                         if (take.isPendingApproval) {
-                                            SmallStatusPill("در صف بررسی", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                                            SmallStatusPill(
+                                                "در صف بررسی",
+                                                MaterialTheme.colorScheme.tertiaryContainer,
+                                                MaterialTheme.colorScheme.onTertiaryContainer,
+                                            )
                                         }
                                     }
                                 }
-                                IconButton(onClick = { onSetAsReference(take) }) {
+                                if (!take.isReference) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedCompareTakeId = take.id
+                                            onCompare(selectedWord, take.filePath, true, pauseGapMs)
+                                        },
+                                        modifier = Modifier.testTag("studio_compare_take_${take.id}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CompareArrows,
+                                            contentDescription = "مقایسه این ضبط با مرجع",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onSetAsReference(take) },
+                                    modifier = Modifier.testTag("studio_ref_take_${take.id}"),
+                                ) {
                                     Icon(
                                         imageVector = if (take.isReference) Icons.Filled.Star else Icons.Filled.StarOutline,
                                         contentDescription = "انتخاب به‌عنوان مرجع",
                                         tint = if (take.isReference) SuccessJade else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                IconButton(onClick = { onDeleteTake(take) }) {
+                                IconButton(
+                                    onClick = { onDeleteTake(take) },
+                                    modifier = Modifier.testTag("studio_delete_take_${take.id}"),
+                                ) {
                                     Icon(
                                         imageVector = Icons.Filled.Delete,
                                         contentDescription = "حذف صدا",
@@ -452,5 +483,17 @@ fun AudioStudioScreen(
                 }
             }
         }
+    }
+
+    if (showWordPicker) {
+        SearchableWordPickerDialog(
+            words = words,
+            selectedWordId = selectedWord?.id,
+            onSelect = { chosen ->
+                selectedWordId = chosen.id
+                selectedCompareTakeId = null
+            },
+            onDismiss = { showWordPicker = false },
+        )
     }
 }
