@@ -45,6 +45,37 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
+enum class FlashcardSetMode(
+    val id: String,
+    val labelFa: String,
+    val subtitleFa: String,
+) {
+    DUE_TODAY("due", "نیازمند مرور", "کارت‌های امروز بر اساس الگوریتم SM-2"),
+    ALL("all", "همه واژگان", "تمامی واژگان استخراج‌شده از کتاب فره‌وشی"),
+    NEW_WORDS("new", "واژگان جدید", "واژگانی که هنوز مرور نشده‌اند"),
+    DIFFICULT("difficult", "دشوار", "واژگان نشان‌گذاری‌شده برای تمرین بیشتر"),
+    FAVORITES("favorites", "نشان‌شده‌ها", "واژگان برگزیده و محبوب شما"),
+    MASTERED("mastered", "تسلط کامل", "واژگانی که در حافظه بلندمدت تثبیت شده‌اند"),
+    RECORDED("recorded", "دارای صدا", "واژگان دارای ضبط صوتی بومی یا صدای شما"),
+    STORY_WORDS("stories", "واژگان داستان‌ها", "کلمات به‌کاررفته در قصه‌ها و ترانه‌های خوری");
+
+    fun matches(word: VocabWordEntity, now: Long): Boolean = when (this) {
+        DUE_TODAY -> word.reviewCount == 0 || word.nextReviewAt <= now || word.intervalDays == 0
+        ALL -> true
+        NEW_WORDS -> word.reviewCount == 0
+        DIFFICULT -> word.isDifficult
+        FAVORITES -> word.isFavorite
+        MASTERED -> word.masteryLevel >= 3
+        RECORDED -> !word.referenceAudioPath.isNullOrBlank() || !word.userAudioPath.isNullOrBlank()
+        STORY_WORDS -> !word.storyId.isNullOrBlank()
+    }
+}
+
+enum class FlashcardDirection(val labelFa: String) {
+    KHURI_TO_FA("خوری ← فارسی"),
+    FA_TO_KHURI("فارسی ← خوری"),
+}
+
 enum class QuizMode(val id: String, val labelFa: String, val subtitleFa: String) {
     KHURI_TO_FA("khuri_to_fa", "خوری به فارسی", "معنی فارسی واژه خوری را بیابید"),
     FA_TO_KHURI("fa_to_khuri", "فارسی به خوری", "معادل گویش خوری را انتخاب کنید"),
@@ -122,6 +153,18 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _flashcardCategory = MutableStateFlow(WordCategory.ALL)
     val flashcardCategory: StateFlow<WordCategory> = _flashcardCategory.asStateFlow()
+
+    private val _flashcardSetMode = MutableStateFlow(FlashcardSetMode.DUE_TODAY)
+    val flashcardSetMode: StateFlow<FlashcardSetMode> = _flashcardSetMode.asStateFlow()
+
+    private val _flashcardDirection = MutableStateFlow(FlashcardDirection.KHURI_TO_FA)
+    val flashcardDirection: StateFlow<FlashcardDirection> = _flashcardDirection.asStateFlow()
+
+    private val _flashcardSessionReviewed = MutableStateFlow(0)
+    val flashcardSessionReviewed: StateFlow<Int> = _flashcardSessionReviewed.asStateFlow()
+
+    private val _flashcardSessionCorrect = MutableStateFlow(0)
+    val flashcardSessionCorrect: StateFlow<Int> = _flashcardSessionCorrect.asStateFlow()
 
     private val _shuffleSeed = MutableStateFlow(0)
 
@@ -230,23 +273,40 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    val flashcardSetCounts: StateFlow<Map<FlashcardSetMode, Int>> = combine(
+        allWords,
+        _flashcardCategory,
+    ) { words, category ->
+        val pool = if (category == WordCategory.ALL) words else words.filter { it.categoryId == category.id }
+        val now = System.currentTimeMillis()
+        FlashcardSetMode.entries.associateWith { mode -> pool.count { mode.matches(it, now) } }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val flashcardsReviewedToday: StateFlow<Int> = combine(studyLogs, settings) { logs, _ ->
+        val today = UserPreferences.todayIso()
+        logs.firstOrNull { it.dateIso == today }?.wordsReviewed ?: 0
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val flashcardDeck: StateFlow<List<VocabWordEntity>> = combine(
         allWords,
         _flashcardCategory,
+        _flashcardSetMode,
         _shuffleSeed,
-    ) { words, category, seed ->
-        val pool = if (category == WordCategory.ALL) words else words.filter { it.categoryId == category.id }
+    ) { words, category, setMode, seed ->
+        val now = System.currentTimeMillis()
+        val categoryPool = if (category == WordCategory.ALL) words else words.filter { it.categoryId == category.id }
+        val pool = categoryPool.filter { setMode.matches(it, now) }
         if (seed > 0) {
             pool.shuffled(java.util.Random(seed.toLong()))
         } else {
-            val now = System.currentTimeMillis()
             pool.sortedWith(
                 compareBy<VocabWordEntity> {
                     when {
-                        it.isDifficult -> 0
-                        it.nextReviewAt in 1..now -> 1
-                        it.reviewCount == 0 -> 2
-                        else -> 3
+                        it.intervalDays == 0 && it.lastReviewedAt > 0 -> 0
+                        it.isDifficult -> 1
+                        it.nextReviewAt in 1..now -> 2
+                        it.reviewCount == 0 -> 3
+                        else -> 4
                     }
                 }.thenBy { it.masteryLevel }.thenBy { it.nextReviewAt }
             )
@@ -609,9 +669,29 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Flashcards
+    // Flashcards & SM-2 Spaced Repetition
     fun setFlashcardCategory(category: WordCategory) {
         _flashcardCategory.value = category
+        _flashcardIndex.value = 0
+    }
+
+    fun setFlashcardSetMode(mode: FlashcardSetMode) {
+        _flashcardSetMode.value = mode
+        _flashcardIndex.value = 0
+        _shuffleSeed.value = 0
+    }
+
+    fun toggleFlashcardDirection() {
+        _flashcardDirection.value = if (_flashcardDirection.value == FlashcardDirection.KHURI_TO_FA) {
+            FlashcardDirection.FA_TO_KHURI
+        } else {
+            FlashcardDirection.KHURI_TO_FA
+        }
+    }
+
+    fun resetFlashcardSession() {
+        _flashcardSessionReviewed.value = 0
+        _flashcardSessionCorrect.value = 0
         _flashcardIndex.value = 0
     }
 
@@ -623,11 +703,22 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
 
     fun rateFlashcard(word: VocabWordEntity, quality: ReviewQuality) {
         viewModelScope.launch {
+            val mode = _flashcardSetMode.value
+            val currentDeckSize = flashcardDeck.value.size
             repository.recordWordReview(word, quality)
             prefs.recordDailyPractice()
-            val deckSize = flashcardDeck.value.size
-            if (deckSize > 0) {
-                _flashcardIndex.value = (_flashcardIndex.value + 1) % deckSize
+            _flashcardSessionReviewed.value = _flashcardSessionReviewed.value + 1
+            if (quality.score >= 3) {
+                _flashcardSessionCorrect.value = _flashcardSessionCorrect.value + 1
+            }
+            val dropsFromSet = (mode == FlashcardSetMode.DUE_TODAY && quality.score >= 3) ||
+                mode == FlashcardSetMode.NEW_WORDS
+            if (!dropsFromSet && currentDeckSize > 0) {
+                _flashcardIndex.value = (_flashcardIndex.value + 1) % currentDeckSize
+            } else if (currentDeckSize > 1) {
+                _flashcardIndex.value = _flashcardIndex.value.coerceIn(0, currentDeckSize - 2)
+            } else {
+                _flashcardIndex.value = 0
             }
         }
     }

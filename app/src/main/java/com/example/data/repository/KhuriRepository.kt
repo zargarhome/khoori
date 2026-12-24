@@ -36,6 +36,69 @@ enum class ReviewQuality(val score: Int, val labelFa: String) {
     EASY(5, "عالی"),
 }
 
+data class Sm2Result(
+    val easeFactor: Float,
+    val streakCount: Int,
+    val intervalDays: Int,
+    val masteryLevel: Int,
+    val nextReviewAt: Long,
+    val isCorrect: Boolean,
+)
+
+object Sm2Scheduler {
+    fun compute(
+        word: VocabWordEntity,
+        quality: ReviewQuality,
+        now: Long = System.currentTimeMillis(),
+    ): Sm2Result {
+        val isCorrect = quality.score >= 3
+        val q = quality.score
+        val ef = max(1.3f, word.easeFactor + (0.1f - (5 - q) * (0.08f + (5 - q) * 0.02f)))
+        val newStreak = if (isCorrect) word.streakCount + 1 else 0
+        val newInterval = when (quality) {
+            ReviewQuality.AGAIN -> 0
+            ReviewQuality.HARD -> when (word.intervalDays) {
+                0 -> 1
+                1 -> 2
+                else -> max(word.intervalDays + 1, (word.intervalDays * 1.2f).roundToInt())
+            }
+            ReviewQuality.GOOD -> when (word.intervalDays) {
+                0 -> 2
+                1 -> 3
+                else -> max(word.intervalDays + 1, (word.intervalDays * ef).roundToInt())
+            }
+            ReviewQuality.EASY -> when (word.intervalDays) {
+                0 -> 4
+                1 -> 6
+                else -> max(word.intervalDays + 2, (word.intervalDays * ef * 1.3f).roundToInt())
+            }
+        }
+        val newMastery = when {
+            !isCorrect -> if (word.reviewCount > 0) 1 else 0
+            newStreak >= 4 && newInterval >= 6 -> 3
+            newStreak >= 2 -> 2
+            else -> 1
+        }
+        val nextReviewAt = if (newInterval == 0) now + 60_000L else now + newInterval * 86_400_000L
+        return Sm2Result(
+            easeFactor = ef,
+            streakCount = newStreak,
+            intervalDays = newInterval,
+            masteryLevel = newMastery,
+            nextReviewAt = nextReviewAt,
+            isCorrect = isCorrect,
+        )
+    }
+
+    fun formatIntervalLabelFa(intervalDays: Int): String = when {
+        intervalDays <= 0 -> "۱ دقیقه"
+        intervalDays == 1 -> "۱ روز"
+        intervalDays < 30 -> "$intervalDays روز"
+        intervalDays < 365 -> "${(intervalDays / 30).coerceAtLeast(1)} ماه"
+        else -> "${(intervalDays / 365).coerceAtLeast(1)} سال"
+    }
+}
+
 class KhuriRepository(
     private val context: Context,
     private val dao: KhuriDao,
@@ -224,37 +287,19 @@ class KhuriRepository(
      */
     suspend fun recordWordReview(word: VocabWordEntity, quality: ReviewQuality) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        val isCorrect = quality.score >= 3
-        var ef = word.easeFactor
-        val q = quality.score
-        ef = max(1.3f, ef + (0.1f - (5 - q) * (0.08f + (5 - q) * 0.02f)))
-
-        val newStreak = if (isCorrect) word.streakCount + 1 else 0
-        val newInterval = when {
-            !isCorrect -> 0
-            word.intervalDays == 0 -> if (quality == ReviewQuality.EASY) 3 else 1
-            word.intervalDays == 1 -> if (quality == ReviewQuality.EASY) 5 else 3
-            else -> max(1, (word.intervalDays * ef).roundToInt())
-        }
-        val newMastery = when {
-            !isCorrect -> 1
-            newStreak >= 4 && newInterval >= 6 -> 3
-            newStreak >= 2 -> 2
-            else -> 1
-        }
-        val nextReviewAt = if (newInterval == 0) now + 60_000L else now + newInterval * 86_400_000L
+        val sm2 = Sm2Scheduler.compute(word, quality, now)
 
         dao.updateWord(
             word.copy(
                 reviewCount = word.reviewCount + 1,
-                correctCount = word.correctCount + if (isCorrect) 1 else 0,
-                streakCount = newStreak,
-                easeFactor = ef,
-                intervalDays = newInterval,
-                masteryLevel = newMastery,
-                isDifficult = if (!isCorrect) true else word.isDifficult,
+                correctCount = word.correctCount + if (sm2.isCorrect) 1 else 0,
+                streakCount = sm2.streakCount,
+                easeFactor = sm2.easeFactor,
+                intervalDays = sm2.intervalDays,
+                masteryLevel = sm2.masteryLevel,
+                isDifficult = if (!sm2.isCorrect) true else word.isDifficult,
                 syncDirty = true,
-                nextReviewAt = nextReviewAt,
+                nextReviewAt = sm2.nextReviewAt,
                 lastReviewedAt = now,
                 updatedAt = now,
             )

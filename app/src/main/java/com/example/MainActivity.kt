@@ -119,6 +119,12 @@ private fun KhuriAppRoot(
     val flashcardDeck by viewModel.flashcardDeck.collectAsStateWithLifecycle()
     val flashcardIndex by viewModel.flashcardIndex.collectAsStateWithLifecycle()
     val flashcardCategory by viewModel.flashcardCategory.collectAsStateWithLifecycle()
+    val flashcardSetMode by viewModel.flashcardSetMode.collectAsStateWithLifecycle()
+    val flashcardSetCounts by viewModel.flashcardSetCounts.collectAsStateWithLifecycle()
+    val flashcardDirection by viewModel.flashcardDirection.collectAsStateWithLifecycle()
+    val flashcardsReviewedToday by viewModel.flashcardsReviewedToday.collectAsStateWithLifecycle()
+    val flashcardSessionReviewed by viewModel.flashcardSessionReviewed.collectAsStateWithLifecycle()
+    val flashcardSessionCorrect by viewModel.flashcardSessionCorrect.collectAsStateWithLifecycle()
     val quizSession by viewModel.quizSession.collectAsStateWithLifecycle()
     val quizHistory by viewModel.quizHistory.collectAsStateWithLifecycle()
     val studyLogs by viewModel.studyLogs.collectAsStateWithLifecycle()
@@ -422,6 +428,13 @@ private fun KhuriAppRoot(
                         flashcardDeck = flashcardDeck,
                         flashcardIndex = flashcardIndex,
                         flashcardCategory = flashcardCategory,
+                        flashcardSetMode = flashcardSetMode,
+                        flashcardSetCounts = flashcardSetCounts,
+                        flashcardDirection = flashcardDirection,
+                        dailyGoal = settings.dailyGoalCards,
+                        reviewedToday = flashcardsReviewedToday,
+                        sessionReviewed = flashcardSessionReviewed,
+                        sessionCorrect = flashcardSessionCorrect,
                         quizSession = quizSession,
                         quizHistory = quizHistory,
                         studyLogs = studyLogs,
@@ -429,12 +442,16 @@ private fun KhuriAppRoot(
                         stats = retentionStats,
                         playbackState = playbackState,
                         onSelectFlashcardCategory = { viewModel.setFlashcardCategory(it) },
+                        onSelectFlashcardSetMode = { viewModel.setFlashcardSetMode(it) },
+                        onToggleFlashcardDirection = { viewModel.toggleFlashcardDirection() },
                         onShuffleFlashcards = { viewModel.shuffleFlashcards() },
                         onMoveFlashcard = { viewModel.moveFlashcard(it) },
                         onRateFlashcard = { w, q -> viewModel.rateFlashcard(w, q) },
+                        onResetFlashcardSession = { viewModel.resetFlashcardSession() },
                         onToggleFavorite = { viewModel.toggleFavorite(it) },
                         onToggleDifficult = { viewModel.toggleDifficult(it) },
                         onPlayWord = { viewModel.playWordReference(it) },
+                        onPlayWordSlow = { viewModel.playWordReference(it, slow = true) },
                         onOpenWord = { detailWordId = it },
                         onOpenStory = { sid ->
                             selectedStoryId = sid

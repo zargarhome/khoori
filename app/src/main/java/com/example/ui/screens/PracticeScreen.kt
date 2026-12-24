@@ -2,10 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,33 +11,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.PriorityHigh
-import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -48,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,12 +43,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.audio.AudioPlaybackState
 import com.example.data.model.QuizAttemptEntity
 import com.example.data.model.RetentionStats
@@ -70,17 +54,14 @@ import com.example.data.model.StudyLogEntity
 import com.example.data.model.VocabWordEntity
 import com.example.data.model.WordCategory
 import com.example.data.repository.ReviewQuality
-import com.example.ui.components.CategoryChipRow
-import com.example.ui.components.EmptyStateView
-import com.example.ui.components.LtrPhoneticText
-import com.example.ui.components.PhoneticPill
 import com.example.ui.components.RetentionGaugeRing
 import com.example.ui.components.SmallStatusPill
 import com.example.ui.theme.ErrorCrimson
 import com.example.ui.theme.SuccessJade
+import com.example.viewmodel.FlashcardDirection
+import com.example.viewmodel.FlashcardSetMode
 import com.example.viewmodel.QuizMode
 import com.example.viewmodel.QuizSessionState
-import java.io.File
 
 @Composable
 fun PracticeScreen(
@@ -88,6 +69,13 @@ fun PracticeScreen(
     flashcardDeck: List<VocabWordEntity>,
     flashcardIndex: Int,
     flashcardCategory: WordCategory,
+    flashcardSetMode: FlashcardSetMode,
+    flashcardSetCounts: Map<FlashcardSetMode, Int>,
+    flashcardDirection: FlashcardDirection,
+    dailyGoal: Int,
+    reviewedToday: Int,
+    sessionReviewed: Int,
+    sessionCorrect: Int,
     quizSession: QuizSessionState,
     quizHistory: List<QuizAttemptEntity>,
     studyLogs: List<StudyLogEntity>,
@@ -95,12 +83,16 @@ fun PracticeScreen(
     stats: RetentionStats,
     playbackState: AudioPlaybackState,
     onSelectFlashcardCategory: (WordCategory) -> Unit,
+    onSelectFlashcardSetMode: (FlashcardSetMode) -> Unit,
+    onToggleFlashcardDirection: () -> Unit,
     onShuffleFlashcards: () -> Unit,
     onMoveFlashcard: (Int) -> Unit,
     onRateFlashcard: (VocabWordEntity, ReviewQuality) -> Unit,
+    onResetFlashcardSession: () -> Unit,
     onToggleFavorite: (VocabWordEntity) -> Unit,
     onToggleDifficult: (VocabWordEntity) -> Unit,
     onPlayWord: (VocabWordEntity) -> Unit,
+    onPlayWordSlow: (VocabWordEntity) -> Unit,
     onOpenWord: (Long) -> Unit,
     onOpenStory: (String) -> Unit,
     onStartQuiz: (QuizMode) -> Unit,
@@ -137,14 +129,26 @@ fun PracticeScreen(
                 deck = flashcardDeck,
                 index = flashcardIndex,
                 category = flashcardCategory,
+                setMode = flashcardSetMode,
+                setCounts = flashcardSetCounts,
+                direction = flashcardDirection,
+                dailyGoal = dailyGoal,
+                reviewedToday = reviewedToday,
+                sessionReviewed = sessionReviewed,
+                sessionCorrect = sessionCorrect,
                 playbackState = playbackState,
                 onSelectCategory = onSelectFlashcardCategory,
+                onSelectSetMode = onSelectFlashcardSetMode,
+                onToggleDirection = onToggleFlashcardDirection,
                 onShuffle = onShuffleFlashcards,
                 onMove = onMoveFlashcard,
                 onRate = onRateFlashcard,
+                onResetSession = onResetFlashcardSession,
                 onToggleFavorite = onToggleFavorite,
                 onToggleDifficult = onToggleDifficult,
                 onPlayWord = onPlayWord,
+                onPlayWordSlow = onPlayWordSlow,
+                onOpenWord = onOpenWord,
                 onOpenStory = onOpenStory,
             )
             1 -> QuizTab(
@@ -163,289 +167,6 @@ fun PracticeScreen(
                 weakWords = weakWords,
                 onOpenWord = onOpenWord,
             )
-        }
-    }
-}
-
-@Composable
-private fun FlashcardsTab(
-    deck: List<VocabWordEntity>,
-    index: Int,
-    category: WordCategory,
-    playbackState: AudioPlaybackState,
-    onSelectCategory: (WordCategory) -> Unit,
-    onShuffle: () -> Unit,
-    onMove: (Int) -> Unit,
-    onRate: (VocabWordEntity, ReviewQuality) -> Unit,
-    onToggleFavorite: (VocabWordEntity) -> Unit,
-    onToggleDifficult: (VocabWordEntity) -> Unit,
-    onPlayWord: (VocabWordEntity) -> Unit,
-    onOpenStory: (String) -> Unit,
-) {
-    var isFlipped by remember(index, category) { mutableStateOf(false) }
-    var typingMode by remember { mutableStateOf(false) }
-    var typedAnswer by remember(index, category) { mutableStateOf("") }
-    var checkResult by remember(index, category) { mutableStateOf<Boolean?>(null) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            CategoryChipRow(selectedCategory = category, onCategorySelected = onSelectCategory)
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FilterChip(
-                    selected = false,
-                    onClick = onShuffle,
-                    leadingIcon = { Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("تصادفی") },
-                    modifier = Modifier.testTag("flashcard_shuffle_btn"),
-                )
-                FilterChip(
-                    selected = typingMode,
-                    onClick = { typingMode = !typingMode },
-                    label = { Text("بررسی نوشتاری") },
-                    modifier = Modifier.testTag("flashcard_typing_toggle"),
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (deck.isNotEmpty()) {
-                    Text(
-                        text = "${(index % deck.size) + 1} از ${deck.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        if (deck.isEmpty()) {
-            item {
-                EmptyStateView(
-                    icon = Icons.Filled.Quiz,
-                    title = "کارتی در این دسته نیست",
-                    subtitle = "دسته دیگری را انتخاب کنید یا واژه جدید بیفزایید.",
-                )
-            }
-            return@LazyColumn
-        }
-
-        val currentCard = deck[index % deck.size]
-
-        item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clickable { isFlipped = !isFlipped }
-                    .testTag("flashcard_surface"),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.5.dp, if (isFlipped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 3.dp,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Card actions bar
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SmallStatusPill(
-                            text = if (isFlipped) "پشت کارت (معنی)" else "روی کارت (گویش خوری)",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Row {
-                            IconButton(onClick = { onToggleDifficult(currentCard) }) {
-                                Icon(
-                                    imageVector = Icons.Filled.PriorityHigh,
-                                    contentDescription = "دشوار",
-                                    tint = if (currentCard.isDifficult) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { onToggleFavorite(currentCard) }) {
-                                Icon(
-                                    imageVector = if (currentCard.isFavorite) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                    contentDescription = "نشان‌شده",
-                                    tint = if (currentCard.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { onPlayWord(currentCard) }) {
-                                Icon(
-                                    imageVector = if (playbackState.activeKey?.contains("${currentCard.id}") == true) Icons.Filled.GraphicEq else Icons.Filled.VolumeUp,
-                                    contentDescription = "پخش تلفظ",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-
-                    if (!isFlipped) {
-                        if (!currentCard.imagePath.isNullOrBlank() && File(currentCard.imagePath).exists()) {
-                            AsyncImage(
-                                model = File(currentCard.imagePath),
-                                contentDescription = currentCard.khuriScript,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(145.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = currentCard.khuriScript,
-                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-                            textAlign = TextAlign.Center,
-                        )
-                        PhoneticPill(text = currentCard.khuriLatin)
-                        SmallStatusPill(
-                            text = currentCard.partOfSpeech,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (typingMode) {
-                            OutlinedTextField(
-                                value = typedAnswer,
-                                onValueChange = { typedAnswer = it; checkResult = null },
-                                label = { Text("معنی فارسی را بنویسید...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Button(
-                                onClick = {
-                                    val cleanInput = typedAnswer.trim()
-                                    val cleanMeaning = currentCard.persianMeaning.trim()
-                                    checkResult = cleanInput.isNotEmpty() &&
-                                        (cleanMeaning.contains(cleanInput) || cleanInput.contains(cleanMeaning.split("،", "-").first().trim()))
-                                    isFlipped = true
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("بررسی پاسخ")
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "برای دیدن معنی فارسی روی کارت بزنید",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        if (checkResult != null) {
-                            SmallStatusPill(
-                                text = if (checkResult == true) "پاسخ نوشتاری درست بود!" else "نیازمند مرور بیشتر",
-                                containerColor = if (checkResult == true) SuccessJade.copy(alpha = 0.16f) else MaterialTheme.colorScheme.errorContainer,
-                                contentColor = if (checkResult == true) SuccessJade else MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                        Text(
-                            text = currentCard.persianMeaning,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (currentCard.pronunciationHint.isNotBlank()) {
-                            Text(
-                                text = "تلفظ: ${currentCard.pronunciationHint}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (currentCard.exampleKhuri.isNotBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    LtrPhoneticText(text = currentCard.exampleKhuri, style = MaterialTheme.typography.bodyMedium)
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(currentCard.examplePersian, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                                }
-                            }
-                        }
-                        if (!currentCard.storyId.isNullOrBlank()) {
-                            OutlinedButton(onClick = { onOpenStory(currentCard.storyId) }) {
-                                Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("مشاهده در داستان کوتاه")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Navigation + Rating buttons
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { onMove(-1) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("قبلی")
-                }
-                OutlinedButton(
-                    onClick = { onMove(1) },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("بعدی")
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "میزان یادآوری شما:",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ReviewQuality.entries.forEach { q ->
-                    val bg = when (q) {
-                        ReviewQuality.AGAIN -> MaterialTheme.colorScheme.error
-                        ReviewQuality.HARD -> MaterialTheme.colorScheme.secondary
-                        ReviewQuality.GOOD -> MaterialTheme.colorScheme.primary
-                        ReviewQuality.EASY -> SuccessJade
-                    }
-                    Button(
-                        onClick = { onRate(currentCard, q) },
-                        colors = ButtonDefaults.buttonColors(containerColor = bg),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                        modifier = Modifier.weight(1f).testTag("rate_${q.name.lowercase()}"),
-                    ) {
-                        Text(q.labelFa, maxLines = 1, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
         }
     }
 }
