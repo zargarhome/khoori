@@ -875,7 +875,7 @@ object SeedVocabulary {
             pronunciationHint = "مَشکِ دو / پین",
             categoryId = "animals",
             notes = "کره: maske؛ سرشیر: parde؛ دوغ: du؛ ماست: mās؛ قره‌قوروت: tarf؛ روغن: ravon.",
-            exampleKhuri = "nemeg be panir beriŽ.",
+            exampleKhuri = "nemeg be panir beriž.",
             examplePersian = "نمک به پنیر بریز.",
             pdfReference = "ص ۸ و ۹",
         ),

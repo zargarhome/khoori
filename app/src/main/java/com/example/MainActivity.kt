@@ -145,6 +145,12 @@ private fun KhuriAppRoot(
     val onlyRecorded by viewModel.onlyRecorded.collectAsStateWithLifecycle()
     val onlyDifficult by viewModel.onlyDifficult.collectAsStateWithLifecycle()
     val onlyPending by viewModel.onlyPending.collectAsStateWithLifecycle()
+    val translatorQuery by viewModel.translatorQuery.collectAsStateWithLifecycle()
+    val translationDirection by viewModel.translationDirection.collectAsStateWithLifecycle()
+    val translationResult by viewModel.translationResult.collectAsStateWithLifecycle()
+    val sentenceQuery by viewModel.sentenceQuery.collectAsStateWithLifecycle()
+    val sentenceCategory by viewModel.sentenceCategory.collectAsStateWithLifecycle()
+    val filteredSentences by viewModel.filteredSentences.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
 
@@ -419,6 +425,21 @@ private fun KhuriAppRoot(
                         onPlayWord = { viewModel.playWordReference(it) },
                         onOpenWord = { detailWordId = it },
                         onAddWord = { viewModel.saveWord(it, markPending = true) },
+                        translatorQuery = translatorQuery,
+                        translationDirection = translationDirection,
+                        translationResult = translationResult,
+                        sentenceQuery = sentenceQuery,
+                        sentenceCategory = sentenceCategory,
+                        filteredSentences = filteredSentences,
+                        totalSentencesCount = viewModel.bookSentences.size,
+                        sentenceCategoryCounts = viewModel.sentenceCategoryCounts,
+                        onTranslatorQueryChange = { viewModel.setTranslatorQuery(it) },
+                        onSelectTranslationDirection = { viewModel.setTranslationDirection(it) },
+                        onSwapTranslationDirection = { viewModel.swapTranslationDirection() },
+                        onSentenceQueryChange = { viewModel.setSentenceQuery(it) },
+                        onSelectSentenceCategory = { viewModel.selectSentenceCategory(it) },
+                        onPlayCustom = { key, fa, lat -> viewModel.playCustomKey(key, fa, lat) },
+                        onNotifyMessage = { viewModel.notifyMessage(it) },
                     )
                 }
 

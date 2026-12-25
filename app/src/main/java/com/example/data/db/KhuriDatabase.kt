@@ -11,9 +11,9 @@ import com.example.data.model.StoryEntity
 import com.example.data.model.StudyLogEntity
 import com.example.data.model.VocabWordEntity
 import com.example.data.model.VoiceTakeEntity
+import com.example.data.seed.SeedBookAll
 import com.example.data.seed.SeedExtraContent
 import com.example.data.seed.SeedStories
-import com.example.data.seed.SeedVocabulary
 
 @Database(
     entities = [
@@ -49,12 +49,12 @@ abstract class KhuriDatabase : RoomDatabase() {
         }
 
         suspend fun ensureSeeded(dao: KhuriDao) {
-            val allSeedWords = SeedVocabulary.allWords() + SeedExtraContent.extraWords()
+            val allSeedWords = SeedBookAll.allWords()
             if (dao.countWords() == 0) {
                 dao.insertWords(allSeedWords)
             } else {
-                val existingKeys = dao.getAllWordsSnapshot().map { it.khuriLatin.trim().lowercase() }.toSet()
-                val missing = allSeedWords.filter { it.khuriLatin.trim().lowercase() !in existingKeys }
+                val existingKeys = dao.getAllWordsSnapshot().map { SeedBookAll.dedupKey(it) }.toSet()
+                val missing = allSeedWords.filter { SeedBookAll.dedupKey(it) !in existingKeys }
                 if (missing.isNotEmpty()) {
                     dao.insertWords(missing)
                 }

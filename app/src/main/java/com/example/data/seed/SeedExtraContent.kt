@@ -80,7 +80,7 @@ object SeedExtraContent {
             partOfSpeech = "اسم",
             categoryId = "food",
             notes = "کارد: keyrd؛ تیغه: tiɣ؛ چاقو: čāqu؛ ماهی تابه: tofk؛ کفگیر: kowgir.",
-            exampleKhuri = "ye čemčo nemēng be tāva° beriŽ.",
+            exampleKhuri = "ye čemčo nemēng be tāva° beriž.",
             examplePersian = "یک قاشق نمک در دیگ بریز.",
             pdfReference = "ص ۳۹ و ۴۰",
         ),

@@ -87,6 +87,11 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.SmallStatusPill
 import com.example.ui.components.VocabWordRowCard
 import com.example.ui.components.WordQuickSheet
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
+import com.example.data.search.SentenceSearchResult
+import com.example.data.search.TranslationDirection
+import com.example.data.search.TranslationResult
 import com.example.ui.theme.NotoSerifFontFamily
 import com.example.ui.theme.SuccessJade
 
@@ -122,7 +127,23 @@ fun LexiconScreen(
     onPlayWord: (VocabWordEntity) -> Unit,
     onOpenWord: (Long) -> Unit,
     onAddWord: (VocabWordEntity) -> Unit,
+    translatorQuery: String,
+    translationDirection: TranslationDirection,
+    translationResult: TranslationResult,
+    sentenceQuery: String,
+    sentenceCategory: WordCategory,
+    filteredSentences: List<SentenceSearchResult>,
+    totalSentencesCount: Int,
+    sentenceCategoryCounts: Map<WordCategory, Int>,
+    onTranslatorQueryChange: (String) -> Unit,
+    onSelectTranslationDirection: (TranslationDirection) -> Unit,
+    onSwapTranslationDirection: () -> Unit,
+    onSentenceQueryChange: (String) -> Unit,
+    onSelectSentenceCategory: (WordCategory) -> Unit,
+    onPlayCustom: (key: String, persianText: String, latinText: String) -> Unit,
+    onNotifyMessage: (String) -> Unit,
 ) {
+    var activeTab by remember { mutableStateOf(LexiconTab.DICTIONARY) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showPhoneticBar by remember { mutableStateOf(false) }
     var showAdvancedFilters by remember { mutableStateOf(false) }
@@ -145,12 +166,14 @@ fun LexiconScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("lexicon_add_word_fab"),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "افزودن واژه جدید")
+            if (activeTab == LexiconTab.DICTIONARY) {
+                FloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("lexicon_add_word_fab"),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "افزودن واژه جدید")
+                }
             }
         }
     ) { innerPadding ->
@@ -190,13 +213,77 @@ fun LexiconScreen(
                     )
                 }
                 Text(
-                    text = if (results.size == totalWordsCount) "$totalWordsCount واژه" else "${results.size} از $totalWordsCount",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = when (activeTab) {
+                        LexiconTab.DICTIONARY -> if (results.size == totalWordsCount) "$totalWordsCount واژه" else "${results.size} از $totalWordsCount"
+                        LexiconTab.TRANSLATOR -> "$totalWordsCount واژه + $totalSentencesCount جمله"
+                        LexiconTab.SENTENCES -> if (filteredSentences.size == totalSentencesCount) "$totalSentencesCount جمله" else "${filteredSentences.size} از $totalSentencesCount"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
 
-            // Smart Search Input
+            // Segmented mode switcher: Dictionary | Bidirectional Translator | Book Sentences
+            SecondaryTabRow(
+                selectedTabIndex = activeTab.ordinal,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                LexiconTab.entries.forEach { tab ->
+                    val label = when (tab) {
+                        LexiconTab.DICTIONARY -> "فرهنگ لغت"
+                        LexiconTab.TRANSLATOR -> "مترجم دوطرفه"
+                        LexiconTab.SENTENCES -> "جملات ($totalSentencesCount)"
+                    }
+                    Tab(
+                        selected = activeTab == tab,
+                        onClick = { activeTab = tab },
+                        text = {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        },
+                        modifier = Modifier.testTag("lexicon_tab_${tab.id}"),
+                    )
+                }
+            }
+
+            when (activeTab) {
+                LexiconTab.TRANSLATOR -> {
+                    BidirectionalTranslatorPanel(
+                        query = translatorQuery,
+                        direction = translationDirection,
+                        result = translationResult,
+                        playbackState = playbackState,
+                        onQueryChange = onTranslatorQueryChange,
+                        onSelectDirection = onSelectTranslationDirection,
+                        onSwapDirection = onSwapTranslationDirection,
+                        onPlayWord = onPlayWord,
+                        onPlayCustom = onPlayCustom,
+                        onOpenWord = onOpenWord,
+                        onCopiedMessage = onNotifyMessage,
+                    )
+                }
+                LexiconTab.SENTENCES -> {
+                    SentencesBrowserPanel(
+                        query = sentenceQuery,
+                        selectedCategory = sentenceCategory,
+                        results = filteredSentences,
+                        totalCount = totalSentencesCount,
+                        categoryCounts = sentenceCategoryCounts,
+                        playbackState = playbackState,
+                        onQueryChange = onSentenceQueryChange,
+                        onSelectCategory = onSelectSentenceCategory,
+                        onPlayCustom = onPlayCustom,
+                        onCopiedMessage = onNotifyMessage,
+                    )
+                }
+                LexiconTab.DICTIONARY -> {
+                    // Smart Search Input
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
@@ -581,6 +668,8 @@ fun LexiconScreen(
                     }
                 }
             }
+                } // end LexiconTab.DICTIONARY
+            } // end when(activeTab)
         }
     }
 

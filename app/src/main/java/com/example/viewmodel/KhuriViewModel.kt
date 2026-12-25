@@ -27,7 +27,13 @@ import com.example.data.repository.ReviewQuality
 import com.example.data.search.DictionarySearchResult
 import com.example.data.search.DictionarySearchScope
 import com.example.data.search.DictionarySortOrder
+import com.example.data.search.KhuriTranslator
+import com.example.data.search.SentenceSearchResult
 import com.example.data.search.SmartSearchEngine
+import com.example.data.search.TranslationDirection
+import com.example.data.search.TranslationResult
+import com.example.data.seed.BookSentence
+import com.example.data.seed.SeedBookAll
 import com.example.data.seed.SeedGrammar
 import com.example.data.sync.CpanelPingResult
 import com.example.data.sync.CpanelStorageStatusResult
@@ -145,6 +151,29 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
     private val _partOfSpeechFilter = MutableStateFlow("همه")
     val partOfSpeechFilter: StateFlow<String> = _partOfSpeechFilter.asStateFlow()
 
+    val bookSentences: List<BookSentence> = SeedBookAll.allSentences()
+
+    private val _translatorQuery = MutableStateFlow("")
+    val translatorQuery: StateFlow<String> = _translatorQuery.asStateFlow()
+
+    private val _translationDirection = MutableStateFlow(TranslationDirection.AUTO)
+    val translationDirection: StateFlow<TranslationDirection> = _translationDirection.asStateFlow()
+
+    private val _sentenceQuery = MutableStateFlow("")
+    val sentenceQuery: StateFlow<String> = _sentenceQuery.asStateFlow()
+
+    private val _sentenceCategory = MutableStateFlow(WordCategory.ALL)
+    val sentenceCategory: StateFlow<WordCategory> = _sentenceCategory.asStateFlow()
+
+    val sentenceCategoryCounts: Map<WordCategory, Int> = buildMap {
+        put(WordCategory.ALL, bookSentences.size)
+        for (cat in WordCategory.entries) {
+            if (cat != WordCategory.ALL) {
+                put(cat, bookSentences.count { it.categoryId == cat.id })
+            }
+        }
+    }
+
     private val _quizSession = MutableStateFlow(QuizSessionState())
     val quizSession: StateFlow<QuizSessionState> = _quizSession.asStateFlow()
 
@@ -261,6 +290,43 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
     val filteredWords: StateFlow<List<VocabWordEntity>> = combine(searchResults, _searchQuery) { results, _ ->
         results.map { it.word }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val translationResult: StateFlow<TranslationResult> = combine(
+        allWords,
+        _translatorQuery,
+        _translationDirection,
+    ) { words, query, dir ->
+        KhuriTranslator.translate(
+            rawInput = query,
+            requestedDirection = dir,
+            allWords = words,
+            allSentences = bookSentences,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        TranslationResult(
+            input = "",
+            resolvedDirection = TranslationDirection.FA_TO_KHURI,
+            directWordMatches = emptyList(),
+            sentenceMatches = emptyList(),
+            tokenBreakdown = emptyList(),
+            assembledTranslation = null,
+            unmatchedCount = 0,
+            noteFa = "واژه یا جملهٔ فارسی یا خوری را وارد کنید.",
+        ),
+    )
+
+    val filteredSentences: StateFlow<List<SentenceSearchResult>> = combine(
+        _sentenceQuery,
+        _sentenceCategory,
+    ) { query, cat ->
+        KhuriTranslator.searchSentences(bookSentences, query, cat)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        bookSentences.map { SentenceSearchResult(sentence = it, score = 0) },
+    )
 
     val categoryCounts: StateFlow<Map<WordCategory, Int>> = combine(allWords, _searchQuery) { words, _ ->
         buildMap {
@@ -430,6 +496,30 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         _onlyDifficult.value = false
         _onlyPending.value = false
     }
+
+    // Bidirectional Translator & Book Sentences Browser
+    fun setTranslatorQuery(query: String) { _translatorQuery.value = query }
+    fun setTranslationDirection(direction: TranslationDirection) { _translationDirection.value = direction }
+    fun swapTranslationDirection() {
+        val current = _translationDirection.value
+        val resolved = if (current == TranslationDirection.AUTO) {
+            KhuriTranslator.detectDirection(_translatorQuery.value)
+        } else {
+            current
+        }
+        val next = if (resolved == TranslationDirection.FA_TO_KHURI) {
+            TranslationDirection.KHURI_TO_FA
+        } else {
+            TranslationDirection.FA_TO_KHURI
+        }
+        _translationDirection.value = next
+        val assembled = translationResult.value.assembledTranslation
+        if (!assembled.isNullOrBlank()) {
+            _translatorQuery.value = assembled
+        }
+    }
+    fun setSentenceQuery(query: String) { _sentenceQuery.value = query }
+    fun selectSentenceCategory(category: WordCategory) { _sentenceCategory.value = category }
 
     // Word CRUD & Admin
     fun saveWord(word: VocabWordEntity, markPending: Boolean = false, onSaved: (Long) -> Unit = {}) {

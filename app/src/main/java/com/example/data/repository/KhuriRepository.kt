@@ -13,9 +13,9 @@ import com.example.data.model.StudyLogEntity
 import com.example.data.model.VocabWordEntity
 import com.example.data.model.VoiceTakeEntity
 import com.example.data.prefs.UserPreferences
+import com.example.data.seed.SeedBookAll
 import com.example.data.seed.SeedExtraContent
 import com.example.data.seed.SeedStories
-import com.example.data.seed.SeedVocabulary
 import com.example.data.sync.BackupJsonSerializer
 import com.example.data.sync.CpanelAuthResult
 import com.example.data.sync.CpanelPingResult
@@ -431,7 +431,7 @@ class KhuriRepository(
 
     suspend fun resetToBookSeed() = withContext(Dispatchers.IO) {
         dao.clearAllWords()
-        dao.insertWords(SeedVocabulary.allWords() + SeedExtraContent.extraWords())
+        dao.insertWords(SeedBookAll.allWords())
         dao.insertStories(SeedStories.allStories() + SeedExtraContent.extraShortStories())
         dao.insertStoryQuestions(SeedExtraContent.storyQuestions())
         dao.clearQuizHistory()
