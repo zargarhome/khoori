@@ -1191,6 +1191,16 @@ class KhuriViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun removeDuplicateWords() {
+        viewModelScope.launch {
+            val removed = repository.removeDuplicateWords()
+            _snackbarMessages.tryEmit(
+                if (removed > 0) "$removed واژه تکراری با حفظ داده‌ها و صداهای ضبط‌شده حذف شد."
+                else "هیچ واژه تکراری در دیتابیس یافت نشد."
+            )
+        }
+    }
+
     fun resetSeedData() {
         viewModelScope.launch {
             repository.resetToBookSeed()

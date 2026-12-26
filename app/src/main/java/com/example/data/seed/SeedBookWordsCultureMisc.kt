@@ -257,7 +257,6 @@ object SeedBookWordsCultureMisc {
         bw("آنجا", "āǰi", "آجی", "greetings", "ص ۶۴", "قید"),
         bw("جلو", "ǰelo", "جِلو", "greetings", "ص ۶۴", "قید"),
         bw("پیش", "periv", "پِریو", "greetings", "ص ۶۴", "قید"),
-        bw("پشت", "pešt", "پِشت", "greetings", "ص ۶۴", "قید"),
         bw("بالا", "bīlā", "بیلا", "greetings", "ص ۶۴", "قید"),
         bw("پایین", "tā°g", "تَگ", "greetings", "ص ۶۴", "قید"),
         bw("تازه", "tēžā", "تِژا", "greetings", "ص ۶۴", "صفت"),

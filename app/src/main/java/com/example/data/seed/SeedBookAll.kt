@@ -30,5 +30,5 @@ object SeedBookAll {
         SeedBookSentences1.sentences() + SeedBookSentences2.sentences()
 
     fun dedupKey(word: VocabWordEntity): String =
-        "${word.khuriLatin.trim().lowercase()}::${SmartSearchEngine.normalizePersian(word.persianMeaning)}"
+        "${SmartSearchEngine.foldLatinPhonetic(word.khuriLatin)}::${SmartSearchEngine.normalizePersian(word.persianMeaning)}"
 }

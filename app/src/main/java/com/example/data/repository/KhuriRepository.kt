@@ -429,6 +429,10 @@ class KhuriRepository(
     suspend fun migrateCpanelServerStorage(baseUrl: String, adminKey: String, direction: String): Result<String> =
         cpanelClient.migrateServerStorage(baseUrl, adminKey, direction)
 
+    suspend fun removeDuplicateWords(): Int = withContext(Dispatchers.IO) {
+        KhuriDatabase.removeDuplicateWords(dao)
+    }
+
     suspend fun resetToBookSeed() = withContext(Dispatchers.IO) {
         dao.clearAllWords()
         dao.insertWords(SeedBookAll.allWords())

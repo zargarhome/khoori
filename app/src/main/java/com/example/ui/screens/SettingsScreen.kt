@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
@@ -109,6 +110,7 @@ fun SettingsScreen(
     onExportCsv: (Uri) -> Unit,
     onImportCsv: (Uri) -> Unit,
     onOpenAdminPanel: () -> Unit,
+    onRemoveDuplicates: () -> Unit,
     onResetSeed: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -635,6 +637,14 @@ fun SettingsScreen(
                             OutlinedButton(onClick = { importCsvLauncher.launch(arrayOf("text/*", "application/csv")) }, modifier = Modifier.weight(1f)) {
                                 Text("ورود CSV")
                             }
+                        }
+                        TextButton(
+                            onClick = onRemoveDuplicates,
+                            modifier = Modifier.testTag("settings_remove_duplicates_btn"),
+                        ) {
+                            Icon(Icons.Filled.CleaningServices, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("پاک‌سازی کلمات تکراری دیتابیس")
                         }
                         TextButton(onClick = { showResetConfirm = true }) {
                             Icon(Icons.Filled.Refresh, contentDescription = null)

@@ -311,6 +311,7 @@ private fun KhuriAppRoot(
                             showSettings = false
                             showAdminPanel = true
                         },
+                        onRemoveDuplicates = { viewModel.removeDuplicateWords() },
                         onResetSeed = { viewModel.resetSeedData() },
                     )
                 }

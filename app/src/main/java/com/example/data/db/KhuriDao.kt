@@ -97,6 +97,9 @@ interface KhuriDao {
     @Query("UPDATE voice_takes SET isPendingApproval = 0 WHERE id = :takeId")
     suspend fun approveVoiceTake(takeId: Long)
 
+    @Query("UPDATE voice_takes SET wordId = :newWordId WHERE wordId = :oldWordId")
+    suspend fun reassignVoiceTakes(oldWordId: Long, newWordId: Long)
+
     // Stories & Comprehension Questions
     @Query("SELECT * FROM stories ORDER BY CASE WHEN type = 'story' THEN 0 WHEN type = 'short_story' THEN 1 ELSE 2 END, id ASC")
     fun observeAllStories(): Flow<List<StoryEntity>>
